@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "rust-engineer": {
+      "commit": "2a775921812cc1621a104c29adc2a72d0d243b9d",
+      "computedHash": "49bbbbce9ad879cbe7d7dc98156ef0f5fa35acb4a6ea8adf08ddde2cc095ee32",
+      "skillPath": "plugin/skills/rust-engineer/SKILL.md",
+      "source": "Jeffallan/claude-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
