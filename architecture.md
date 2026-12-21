@@ -113,6 +113,10 @@ use crate::error::PrayError;
 /// Minimal synchronous HTTP transport seam.
 /// Implementations must redact sensitive query params (such as `api_key`)
 /// before formatting any error message.
+///
+/// `UreqHttpClient` accepts configurable timeouts: default CLI mode uses
+/// `5s` connect / `10s` read; v1.1 `--oneline` mode automatically
+/// constructs it with a `300ms` total request budget.
 pub trait HttpClient {
     fn get_json(&self, url: &str, query: &[(&str, &str)]) -> Result<String, PrayError>;
 }
@@ -138,9 +142,20 @@ pub trait IpLocator {
     fn detect(&self) -> Result<Location, PrayError>;
 }
 
-/// Namespaced local cache storage with TTL awareness.
+/// Outcome of reading a versioned cache entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CacheLookup<T> {
+    /// Entry exists, schema matches, and `age < ttl_secs`.
+    Fresh(T),
+    /// Entry exists and schema matches, but `age >= ttl_secs` (retained for offline fallback).
+    Stale(T),
+    /// Entry is missing, corrupted, or has an incompatible `schema_version`.
+    Miss,
+}
+
+/// Namespaced local cache storage with TTL awareness and stale fallback support.
 pub trait CacheStore {
-    fn get<T: serde::de::DeserializeOwned>(&self, key: &str, now_secs: u64) -> Option<T>;
+    fn get<T: serde::de::DeserializeOwned>(&self, key: &str, now_secs: u64) -> CacheLookup<T>;
     fn put<T: serde::Serialize>(&self, key: &str, value: &T, ttl_secs: u64, now_secs: u64) -> Result<(), PrayError>;
     fn status(&self) -> Result<CacheStatus, PrayError>;
     fn clear(&self) -> Result<u64, PrayError>;
@@ -259,11 +274,21 @@ pub struct TimeInterval {
 
 ### 4.2 Anti-Corruption Layer (`src/api/dto.rs`)
 
-> **Wire Schema Verification:** Because the full interactive documentation at `https://islamicapi.com/doc/` requires an authenticated developer account, **verify the live JSON payload and query parameter names** (`lon` vs `lng`, `school` values, `date` format, `times` vs `timings`, `prohibited_times`, and `date.hijri`) before locking down `src/api/dto.rs`. Store sanitized sample JSON payloads in `tests/fixtures/` so DTO parsing is verified offline on every `cargo test`.
+The live `GET https://islamicapi.com/api/v1/prayer-time/` wire schema is verified and isolated inside `src/api/dto.rs`:
+
+- **Query params:** `lat` (f64), `lon` (f64), `api_key` (string), optional `method` (integer, e.g., `2` = ISNA, `3` = MWL), optional `school` (integer: `1` = Shafi/Standard, `2` = Hanafi), optional `date` (`YYYY-MM-DD`).
+- **Response envelope:** `{ code, status, data }`.
+- **Key mappings (`TryFrom<PrayerResponseDto> for PrayerSchedule`):**
+  - `data.times` uses PascalCase keys (`Fajr`, `Sunrise`, `Dhuhr`, `Asr`, `Sunset`, `Maghrib`, `Isha`, `Imsak`, `Midnight`, `Firstthird`, `Lastthird`) with `"HH:MM"` strings.
+  - `data.prohibited_times.noon` maps to domain `ProhibitedTimes::zawal`; `sunrise` and `sunset` map directly (`{ start, end }`).
+  - `data.timezone.name` (IANA string, e.g., `"America/Chicago"`) maps to `PrayerSchedule::timezone`.
+  - `data.date.hijri` and `data.date.gregorian` map to `DateInfo`.
+  - `data.qibla` is ignored by v1 (kept out of `PrayerSchedule` until needed).
+- Store sanitized sample JSON payloads (with no real API key) in `tests/fixtures/` so DTO parsing is verified offline on every `cargo test`.
 
 `api/dto.rs` deserializes raw upstream JSON into private/internal `#[derive(Deserialize)]` structs and converts them via `TryFrom<PrayerResponseDto> for PrayerSchedule`. That conversion:
 
-- Validates required prayer fields (`fajr`, `sunrise`, `dhuhr`, `asr`, `maghrib`, `isha`).
+- Validates required prayer fields (`Fajr`, `Sunrise`, `Dhuhr`, `Asr`, `Maghrib`, `Isha`).
 - Normalizes time strings (stripping trailing timezone suffixes like ` (BST)` if present) into canonical `HH:MM`.
 - Extracts Hijri and Gregorian dates cleanly.
 - Leaves optional auxiliary/prohibited fields as `Option<...>` so minor upstream variations never crash default rendering.
@@ -313,11 +338,19 @@ struct CacheEnvelope<T> {
 }
 ```
 
-- **Read path:** Read file → parse `CacheEnvelope<T>` → verify `schema_version == 1` → verify `now_secs.saturating_sub(fetched_at) < ttl_secs`. Any I/O error, parse error, version mismatch, or expiry returns `None` (cache miss).
+- **Read path:** Read file → parse `CacheEnvelope<T>` → verify `schema_version == 1`.
+  - If `now_secs.saturating_sub(fetched_at) < ttl_secs` → return `CacheLookup::Fresh(data)`.
+  - If expired → retain the file on disk and return `CacheLookup::Stale(data)`.
+  - Any I/O error, parse error, or version mismatch → return `CacheLookup::Miss`.
+- **Root stale-while-offline resolution (in `PrayerService` & `LocationResolver`):**
+  - `CacheLookup::Fresh(data)` → return immediately (`0` network calls).
+  - `CacheLookup::Stale(data)` → attempt live fetch; on success overwrite cache and return fresh (`is_stale = false`); on network/timeout/HTTP `429`/`5xx` failure return `data` marked `is_stale = true`.
+  - `CacheLookup::Miss` → attempt live fetch; propagate `PrayError` on failure.
 - **Write path:** Ensure parent directory exists → serialize JSON → write to sibling temp file (`.tmp.<pid>.<name>`) → `rename` into place. Write errors are non-fatal for the main command (logged softly if needed).
 - **Opportunistic eviction:** When storing a new `prayer/` entry, delete files inside `prayer/` whose modification time (or `fetched_at`) is older than 7 days (`604_800s`).
 - **Prayer cache key:** `prayer/{lat:.4}_{lon:.4}_{date}_{method}_{school}.json`. Rounding to 4 decimal places (~11 m) avoids cache misses from minor IP-geolocation jitter.
-- **`--no-cache`:** `PrayerService` and `LocationResolver` skip `cache.get(...)`, call upstream providers, and still call `cache.put(...)` on success so subsequent normal runs are warm.
+- **`--no-cache`:** Forces a live fetch by skipping both fresh hits and stale fallback. Never writes to cache.
+- **`--fresh`:** Forces a live fetch by skipping both fresh hits and stale fallback. Then overwrites the cache the cache entry so subsequent normal runs are warm. 
 
 ### 5.4 Next-Prayer & Timezone Engine (`src/domain/schedule.rs`)
 
@@ -353,6 +386,7 @@ pub struct RenderOptions {
 - **Icon resolution (`icons.rs`):** Maps `IconMode::Auto` to the configured style (default `Nerd`) on interactive TTYs and degrades to `Ascii` on non-TTYs.
 - **Column alignment:** Pads prayer labels and icons using `unicode_width::UnicodeWidthStr::width` rather than `.len()` or `.chars().count()` so multi-byte Nerd Font glyphs and wide emojis line up cleanly.
 - **No direct stdout printing:** `render_schedule(writer: &mut impl Write, view: &ScheduleView, opts: &RenderOptions) -> Result<(), PrayError>` makes snapshot testing trivial with `Vec<u8>`.
+- **Stale/offline indicator:** `ScheduleView` includes `is_stale: bool` (propagated from prayer/location cache fallback) so the full renderer displays a subtle footer note (e.g., `(offline — showing cached data)`) whenever stale data is served.
 
 ---
 
@@ -434,7 +468,7 @@ impl PrayError {
 
 ## 8. Extensibility for Future IslamicAPI v1 Endpoints
 
-Adding a future endpoint (e.g., `pray ramadan`, `pray qibla`, `pray zakat`, or `pray names`) requires no changes to config merging, HTTP transport, secret redaction, location resolution, or cache infrastructure:
+Adding a future endpoint (e.g., `pray ramadan` or `pray names`) requires no changes to config merging, HTTP transport, secret redaction, location resolution, or cache infrastructure:
 
 1. Add a new `Commands` variant in `src/cli.rs`.
 2. Add a new domain struct in `src/domain/<feature>.rs`.
@@ -444,6 +478,17 @@ Adding a future endpoint (e.g., `pray ramadan`, `pray qibla`, `pray zakat`, or `
 6. Wire it in `src/app.rs`.
 
 Future `--json` output mode can similarly serialize canonical `domain::*` structs directly via `serde_json::to_writer` without altering API or cache layers.
+
+### v1.1 Shell Prompt Mode (`--oneline`)
+
+Adding prompt/status-bar support in v1.1 builds directly on the existing v1 seams without new CLI flags for caching or timeouts (keeping `--oneline` as the single canonical flag with zero aliases per `.agents/skills/unique-prompt/SKILL.md`):
+
+1. Add `--oneline` to `src/cli.rs`, mutually exclusive with `--all`, `--tomorrow`, and `--date`.
+2. Add `src/render/oneline.rs` implementing `render_oneline(writer: &mut impl Write, next: &NextPrayerInfo, opts: &RenderOptions) -> Result<(), PrayError>` (single line, no borders or headers).
+3. In `src/app.rs`, when `--oneline` is active:
+   - Construct `UreqHttpClient` with a tightened `300 ms` total timeout budget (fitting inside Starship's default `500 ms` `command_timeout`).
+   - Reuse the exact same `LocationResolver` and `PrayerService` (`CacheLookup::Stale` fallback included).
+   - On unrecoverable cold-miss/offline error, suppress `stderr` and write empty `stdout` while still returning the non-zero `ExitCode` so Starship cleanly hides the module.
 
 ---
 
@@ -474,6 +519,11 @@ Future `--json` output mode can similarly serialize canonical `domain::*` struct
 - **Decision:** Isolate wire structs in `src/api/dto.rs` and translate into canonical `src/domain/` structs via `TryFrom`.
 - **Consequences:** Domain, cache, countdown, and rendering code remain stable even if upstream JSON keys change.
 
+### ADR-006: Root-Level Stale-While-Offline Cache Fallback (`CacheLookup<T>`)
+- **Context:** Both interactive CLI users on flaky/offline networks and v1.1 shell prompts (Starship) need graceful degradation without remembering extra flags like `--cache-only` or `--stale-ok`.
+- **Decision:** Return `CacheLookup::{Fresh, Stale, Miss}` from `CacheStore::get`, retain expired entries until overwritten or evicted, and fall back to `Stale` automatically inside `PrayerService` and `LocationResolver` on network/upstream failure (unless `--no-cache` is explicitly passed).
+- **Consequences:** One consistent resilience mechanism serves normal CLI invocations and v1.1 prompt mode alike; full view transparently labels stale output via `ScheduleView::is_stale`.
+
 ---
 
 ## 10. Testing & Quality Strategy
@@ -481,13 +531,13 @@ Future `--json` output mode can similarly serialize canonical `domain::*` struct
 ### Unit Tests (colocated `#[cfg(test)] mod tests`)
 - **Domain & schedule math:** coordinate validation, 24h/12h formatting, next-prayer selection, exact-minute boundary, post-Isha wrap-around, non-today suppression, DST ambiguous/gap handling using `FixedClock`.
 - **Config merging:** full precedence matrix (`CLI > Env > File > Default`), partial `[location]` rejection, `SecretString` redaction, `api.key` masking.
-- **Cache store:** TTL hit/miss, `schema_version` mismatch recovery, corrupted JSON recovery, opportunistic 7-day eviction, atomic overwrite.
+- **Cache store:** `CacheLookup::{Fresh, Stale, Miss}` transitions, retention of expired entries on disk, `schema_version` mismatch recovery, corrupted JSON recovery, opportunistic 7-day eviction, atomic overwrite.
 - **API DTO mapping:** fixture JSON parsing, missing optional auxiliary/prohibited fields, malformed required fields, secret redaction in error strings.
-- **Renderer:** deterministic output tests written to `Vec<u8>` covering `nerd`, `emoji`, `ascii`, `none`, `--all`, `--12h`, and color enabled/disabled.
+- **Renderer:** deterministic output tests written to `Vec<u8>` covering `nerd`, `emoji`, `ascii`, `none`, `--all`, `--12h`, `is_stale` footer notice, color enabled/disabled, and (v1.1) single-line `render_oneline` output.
 
 ### Integration Tests (`tests/`)
 - `tests/cli_validation.rs`: exercises the compiled `pray` binary via `assert_cmd` for flag mutual exclusions, invalid coordinates/dates, unknown config keys, and exact exit codes (`2`, `3`).
-- `tests/prayer_flow.rs`: exercises `app.rs` end-to-end with `FakeHttpClient`, `FixedClock`, and `TempDir` cache across cache-miss, cache-hit, `--no-cache`, `--auto`, geocoding, and post-Isha wrap-around.
+- `tests/prayer_flow.rs`: exercises `app.rs` end-to-end with `FakeHttpClient`, `FixedClock`, and `TempDir` cache across cache-miss, cache-hit, automatic offline stale-cache fallback on expired `ip`/`geo`/`prayer` entries, `--no-cache` live-fetch enforcement (no stale fallback), `--auto`, geocoding, and post-Isha wrap-around.
 - `tests/render_output.rs`: verifies non-TTY auto-degradation (`ascii`, no ANSI codes) and `NO_COLOR` / `CLICOLOR_FORCE` behavior.
 
 ### Required Validation Commands

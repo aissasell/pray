@@ -17,7 +17,7 @@ A fast, lightweight Rust CLI tool that fetches daily Islamic prayer times from [
   5. Automatic IP geolocation fallback
 - **Colors & Nerd Font icons with graceful fallbacks** — `--icons auto|nerd|emoji|ascii|none`, `--color auto|always|never`, full `NO_COLOR` / `CLICOLOR_FORCE` support, and automatic plain degradation when piped.
 - **Date navigation** — view `--tomorrow` or any `--date YYYY-MM-DD`.
-- **Fast & lightweight** — synchronous Rust binary (`ureq` + `rustls`, no Tokio runtime) with local XDG disk caching (`prayer` 24h, `geo` 30d, `ip` 30m).
+- **Fast & lightweight** — synchronous Rust binary (`ureq` + `rustls`, no Tokio runtime) with local XDG disk caching (`prayer` 24h, `geo` 30d, `ip` 30m) and automatic offline stale-cache fallback.
 - **Secret-safe configuration** — `pray init` writes `config.toml` with `0600` permissions on Unix; `pray config show` masks your API key by default.
 
 ## Sample Output
@@ -176,6 +176,25 @@ pray cache clear
 | `2` | CLI usage or validation error |
 | `3` | Authentication (`401`/`403`, missing key) or config error |
 | `4` | Location resolution error (geocoding / IP lookup failed) |
+
+## Shell Prompt Integration (Planned — v1.1)
+
+A single-line `--oneline` root flag is planned for v1.1 — see [spec.md](spec.md) §11. It automatically inherits offline stale-cache fallback, tightens HTTP refreshes to `300 ms`, and stays silent on unrecoverable cold misses so prompts never stall or show errors.
+
+Example `~/.config/starship.toml` snippet (once v1.1 ships):
+
+```toml
+# Place $custom.pray wherever you want in your prompt format
+format = "$directory$git_branch$custom.pray$character"
+
+[custom.pray]
+command = "pray --oneline --icons nerd"
+when = true
+style = "bold cyan"
+format = "[$output]($style) "
+```
+
+*(Prefer a fixed icon? Pass `--icons none` and let Starship draw `symbol = "󰖔 "`.)*
 
 ## Privacy Note
 

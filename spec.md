@@ -43,8 +43,9 @@
 
 The following items are intentionally **not** part of v1 CLI commands or flags, but the architecture accommodates them cleanly:
 
-- Additional IslamicAPI v1 endpoints: Fasting / Ramadan schedule, Qibla direction, Zakat Nisab thresholds, Asma-ul-Husna (99 Names of Allah).
-- Machine-readable / status-bar output modes (`--json`, compact one-liner for Waybar, tmux, or shell prompts).
+- **v1.1 milestone:** Shell prompt & status-bar single-line mode (`--oneline` specified in [§11](#11-v11-milestone-shell-prompt--status-bar-mode)).
+- Additional IslamicAPI v1 endpoints: Fasting / Ramadan schedule, Asma-ul-Husna (99 Names of Allah).
+- Machine-readable output mode (`--json` for custom scripts / Waybar JSON modules).
 - Monthly / multi-day calendar views.
 - Shell completion generation (`bash`, `zsh`, `fish`).
 - Background daemon, desktop notifications, or adhan audio playback.
@@ -240,11 +241,18 @@ Because `islamicapi.com` accepts geographic coordinates (`lat`, `lon`), `pray` r
   - `api_key` (required, string): User's IslamicAPI key.
   - `lat` (required, float): Latitude in decimal degrees.
   - `lon` (required, float): Longitude in decimal degrees.
-  - `method` (optional, integer/string): Calculation method.
-  - `school` (optional, string/integer): Juristic school for Asr (`shafi` / `hanafi`).
+  - `method` (optional, integer): Calculation method ID (e.g., `2` = ISNA, `3` = MWL).
+  - `school` (optional, integer): Juristic school for Asr (`1` = Shafi/Standard, `2` = Hanafi).
   - `date` (optional, string): Target Gregorian date (`YYYY-MM-DD`).
+- **Required header:** `Accept: application/json`
 
-> **Wire Schema Verification:** Full interactive documentation at `https://islamicapi.com/doc/` sits behind developer authentication. Before finalizing `src/api/dto.rs` during implementation, verify the exact live query parameter names (e.g., `lon` vs `lng`, numeric vs string values for `method` and `school`, and `date` format) and exact JSON response keys (e.g., `times` vs `timings`, `prohibited_times`, and `date.hijri` structure) against an authenticated response from `https://islamicapi.com/api/v1/prayer-time/`. The internal domain model is strictly decoupled from these wire DTOs.
+> **Verified Live Wire Schema:** Verified against `GET https://islamicapi.com/api/v1/prayer-time/`:
+> - Top-level envelope: `code` (integer, e.g., `200`), `status` (string, e.g., `"success"`), `data` (object).
+> - `data.times`: PascalCase keys (`Fajr`, `Sunrise`, `Dhuhr`, `Asr`, `Sunset`, `Maghrib`, `Isha`, `Imsak`, `Midnight`, `Firstthird`, `Lastthird`), values in `"HH:MM"`.
+> - `data.date`: `readable`, `timestamp`, `hijri` (`date`, `day`, `weekday.{en,ar}`, `month.{number,en,ar,days}`, `year`, `designation.{abbreviated,expanded}`), `gregorian` (`date`, `day`, `weekday.en`, `month.{number,en}`, `year`, `designation.{abbreviated,expanded}`).
+> - `data.prohibited_times`: `{ sunrise: { start, end }, noon: { start, end }, sunset: { start, end } }` (wire key `noon` maps to domain `zawal`).
+> - `data.timezone`: `{ name, utc_offset, abbreviation }` (e.g., `"America/Chicago"`, `"-06:00"`, `"CST"`).
+> - `data.qibla`: `{ direction: { degrees, from, clockwise }, distance: { value, unit } }` (present in the response; ignored in the v1 default view).
 
 ### 6.2 Supported Calculation Methods
 
@@ -308,7 +316,7 @@ Independent of JSON wire keys, the application operates on these canonical domai
 **Default view (`pray`):**
 - Header: resolved location label, Gregorian date, Hijri date, timezone abbreviation/name, method & school summary.
 - Main table: the 5 obligatory prayers (`Fajr`, `Dhuhr`, `Asr`, `Maghrib`, `Isha`) plus `Sunrise` (visually dimmed/labeled to distinguish it from obligatory prayers).
-- Next-prayer highlight & countdown (only when viewing today in the location's timezone): highlights the upcoming obligatory prayer row and displays a footer/banner countdown (e.g., `Next: Asr in 1h 42m`).
+- Next-prayer highlight & countdown (only when viewing today in the location's timezone): highlights the upcoming obligatory prayer and displays a countdown next to the prayer (e.g., `Next in 1h 42m`).
 
 **Extended view (`pray --all` / `-a`):**
 - Everything in the default view, plus:
@@ -430,7 +438,8 @@ Every cache file uses a versioned JSON envelope:
 
 ### 8.3 Operational Semantics
 
-- **`--no-cache`:** Skips reading from cache and forces fresh HTTP requests; successful responses overwrite the existing cache entry.
+- **Automatic stale-cache fallback (root offline resilience):** Expired cache entries are retained on disk (not deleted on expiry) until overwritten by a fresh fetch or evicted (`> 7 days` for `prayer/`). If a cache entry is expired and the live HTTP request fails (offline, DNS/TLS error, timeout, or HTTP `429`/`5xx`), `pray` automatically falls back to the stale cached entry for `ip`, `geo`, and matching `prayer` entries without requiring any extra CLI flag. In the default full view, a subtle footer note (e.g., `(offline — showing cached data)`) indicates stale data is displayed. `pray` only exits with code `1`/`4` when offline and no usable cached entry exists.
+- **`--no-cache`:** Enforces a live fetch by skipping both fresh cache reads and stale-cache fallback; successful responses overwrite the existing cache entry.
 - **Atomic writes:** Cache files are written to a temporary file inside the target directory and atomically renamed into place so crashes never leave half-written JSON.
 - **Corruption & version mismatch:** If a cache file cannot be read, fails JSON deserialization, or has a different `schema_version`, it is silently treated as a cache miss and overwritten on the next successful fetch (never failing the command).
 - **Cache write failure:** If the cache directory is read-only or unwritable, `pray` still prints the live result (with no hard failure).
@@ -471,3 +480,51 @@ All errors are written to `stderr` with a short headline, cause, and (where help
   6. `pray init`, `pray config show` (masked by default), `pray config path`, `pray config set`, `pray config unset`, `pray cache status`, and `pray cache clear` all work cleanly.
   7. Piped output disables color and degrades `--icons auto` to `ascii`; `NO_COLOR=1` disables color on TTYs.
   8. No secret `api_key` ever appears in error output, default `pray config show`, or cache files.
+  9. When offline or when upstream returns `429`/`5xx` and an expired cache entry exists (without `--no-cache`), `pray` automatically serves the stale cached entry with an offline notice rather than failing.
+
+---
+
+## 11. v1.1 Milestone: Shell Prompt & Status-Bar Mode
+
+> **Target release:** v1.1 (planned — **not** part of the v1.0 CLI flags in §3.2)
+
+Adds a single-line output mode designed for shell prompts (such as [Starship](https://starship.rs) and Oh My Posh) and status bars (`tmux`, Waybar, Polybar).
+
+### 11.1 CLI Flag
+
+- Root flag: `--oneline`. No extra subcommand is introduced.
+- Mutually exclusive with `--all`, `--tomorrow`, and `--date`.
+
+### 11.2 Output Contract
+
+- Emits exactly **one line** with no borders, headers, or extra blank lines:
+  - `nerd` mode: `󰖕 Asr in 1h 24m`
+  - `ascii` mode: `[A] Asr in 1h 24m`
+  - `none` mode: `Asr in 1h 24m`
+- Displays today's next obligatory prayer in the resolved location's IANA timezone, including post-Isha wrap-around to tomorrow's `Fajr` (e.g., `󰖜 Fajr in 7h 12m`).
+- Respects `--12h`/`--24h`, `--icons` (default `auto` degrades to `ascii` when piped, so prompt configs using Nerd Fonts should pass `--icons nerd`), and `--color` (default `auto` emits no ANSI codes when piped so the prompt applies its own styling).
+
+### 11.3 Prompt-Safe Behavior (No Extra Flags)
+
+Because prompts invoke `pray` on a tight budget, `--oneline` automatically applies three prompt-safe behaviors without requiring `--cache-only` or `--timeout` flags:
+
+1. **Inherits root stale-cache fallback (§8.3):** Fresh cache hits complete in `< 30 ms`; expired entries fall back silently to stale cached data when offline or rate-limited.
+2. **Tightened internal HTTP budget:** Uses a `300 ms` request timeout (well inside Starship's default `500 ms` `command_timeout`) so a slow refresh never stalls the shell prompt.
+3. **Silent on unrecoverable failure:** On a cold cache miss with no network/valid response, suppresses `stderr`, writes empty `stdout`, and exits non-zero so Starship cleanly hides the module instead of printing an error message into the prompt.
+
+### 11.4 Starship Integration Contract
+
+In `~/.config/starship.toml`:
+
+```toml
+# Place $custom.pray wherever you want in your prompt format
+format = "$directory$git_branch$custom.pray$character"
+
+[custom.pray]
+command = "pray --oneline --icons nerd"
+when = true
+style = "bold cyan"
+format = "[$output]($style) "
+```
+
+To let Starship render a fixed symbol instead of per-prayer Nerd Font icons, pass `--icons none` and set `symbol = "󰖔 "` with `format = "[$symbol$output]($style) "`.
