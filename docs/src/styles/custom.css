@@ -1,0 +1,36 @@
+/* Islamic emerald & burnished gold palette harmonizing with logo.svg */
+
+/* Dark mode */
+:root {
+	--sl-color-accent-low: #102a24;
+	--sl-color-accent: #3da388;
+	--sl-color-accent-high: #e6c37a;
+	--sl-color-white: #f4f7f5;
+	--sl-color-gray-1: #e4ebe7;
+	--sl-color-gray-2: #b9c9c2;
+	--sl-color-gray-3: #7f978e;
+	--sl-color-gray-4: #465d54;
+	--sl-color-gray-5: #23332d;
+	--sl-color-gray-6: #131f1b;
+	--sl-color-black: #0a1210;
+}
+
+/* Light mode */
+:root[data-theme='light'] {
+	--sl-color-accent-low: #d8efe7;
+	--sl-color-accent: #186b56;
+	--sl-color-accent-high: #0e3d32;
+	--sl-color-white: #0c1715;
+	--sl-color-gray-1: #1a2d28;
+	--sl-color-gray-2: #314841;
+	--sl-color-gray-3: #526c63;
+	--sl-color-gray-4: #8fa59d;
+	--sl-color-gray-5: #c9d6d1;
+	--sl-color-gray-6: #eef3f1;
+	--sl-color-gray-7: #f7faf8;
+	--sl-color-black: #ffffff;
+}
+
+.hero img {
+	filter: drop-shadow(0 14px 32px rgba(12, 23, 21, 0.45));
+}

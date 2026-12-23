@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <radialGradient id="fg-glow" cx="50%" cy="40%" r="68%">
+      <stop offset="0%" stop-color="#194037" />
+      <stop offset="100%" stop-color="#0b1513" />
+    </radialGradient>
+    <linearGradient id="fg-gold" x1="20" y1="18" x2="108" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f5dea4" />
+      <stop offset="100%" stop-color="#d4a454" />
+    </linearGradient>
+  </defs>
+
+  <rect x="5" y="5" width="118" height="118" rx="26" fill="url(#fg-glow)" stroke="#2f6659" stroke-width="5" />
+
+  <path
+    d="M 64 16 L 78 30 L 98 30 L 98 50 L 112 64 L 98 78 L 98 98 L 78 98 L 64 112 L 50 98 L 30 98 L 30 78 L 16 64 L 30 50 L 30 30 L 50 30 Z"
+    fill="#102b25"
+    stroke="url(#fg-gold)"
+    stroke-width="4.8"
+    stroke-linejoin="round"
+  />
+
+  <g transform="rotate(-24 64 64) scale(1.12) translate(-6.86 -6.86)">
+    <path
+      d="M 76.5 48.39 A 20 20 0 1 0 76.5 79.61 A 16 16 0 1 1 76.5 48.39 Z"
+      fill="url(#fg-gold)"
+    />
+    <path
+      d="M 77 50.5 L 79.2 56.3 L 85 58.5 L 79.2 60.7 L 77 66.5 L 74.8 60.7 L 69 58.5 L 74.8 56.3 Z"
+      fill="#faeac2"
+    />
+  </g>
+</svg>
