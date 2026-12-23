@@ -7,7 +7,7 @@ use pray::cache::{default_cache_dir, FsCacheStore};
 use pray::cli::Cli;
 use pray::clock::SystemClock;
 use pray::config::{default_config_path, EnvConfig};
-use pray::http::UreqHttpClient;
+use pray::http::{UreqHttpClient, ONELINE_TIMEOUT};
 
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
@@ -22,23 +22,33 @@ fn main() -> ExitCode {
         }
     };
 
+    let silent_errors = cli.command.is_none() && cli.prayer.oneline;
+
     let config_path = match default_config_path() {
         Ok(path) => path,
         Err(err) => {
-            eprintln!("error: {err}");
+            if !silent_errors {
+                eprintln!("error: {err}");
+            }
             return err.exit_code();
         }
     };
     let cache_dir = match default_cache_dir() {
         Ok(dir) => dir,
         Err(err) => {
-            eprintln!("error: {err}");
+            if !silent_errors {
+                eprintln!("error: {err}");
+            }
             return err.exit_code();
         }
     };
 
     let env = EnvConfig::from_env();
-    let http = UreqHttpClient::default();
+    let http = if silent_errors {
+        UreqHttpClient::with_total_timeout(ONELINE_TIMEOUT)
+    } else {
+        UreqHttpClient::default()
+    };
     let cache = FsCacheStore::new(cache_dir);
     let clock = SystemClock;
     let is_tty = io::stdout().is_terminal();
@@ -64,7 +74,9 @@ fn main() -> ExitCode {
     ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("error: {err}");
+            if !silent_errors {
+                eprintln!("error: {err}");
+            }
             err.exit_code()
         }
     }

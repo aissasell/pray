@@ -88,6 +88,10 @@ pub struct PrayerArgs {
     #[arg(short = 'a', long)]
     pub all: bool,
 
+    /// Print a single compact line for shell prompts and status bars.
+    #[arg(long, conflicts_with_all = ["all", "tomorrow", "date"])]
+    pub oneline: bool,
+
     /// Format times using 12-hour clock with AM/PM.
     #[arg(long = "12h", conflicts_with = "h24")]
     pub h12: bool,

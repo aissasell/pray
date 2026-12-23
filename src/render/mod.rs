@@ -1,5 +1,8 @@
 pub mod icons;
+pub mod oneline;
 pub mod theme;
+
+pub use oneline::render_oneline;
 
 use std::io::Write;
 

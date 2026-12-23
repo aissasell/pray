@@ -24,7 +24,7 @@ use crate::location::ip::IpWhoIsLocator;
 use crate::location::LocationResolver;
 use crate::render::icons::resolve_icon_mode;
 use crate::render::theme::resolve_use_color;
-use crate::render::{render_schedule, RenderOptions};
+use crate::render::{render_oneline, render_schedule, RenderOptions};
 
 /// Cached prayer schedule lookup result.
 #[derive(Debug, Clone)]
@@ -168,8 +168,10 @@ where
 {
     let explicit_date = args.validate_date()?;
     let (file_cfg, perm_warning) = load_config_file(config_path)?;
-    if let Some(warning) = perm_warning {
-        let _ = writeln!(stderr, "{warning}");
+    if !args.oneline {
+        if let Some(warning) = perm_warning {
+            let _ = writeln!(stderr, "{warning}");
+        }
     }
 
     let resolved = merge_configs(args, env, &file_cfg)?;
@@ -270,7 +272,16 @@ where
         show_all: args.all,
     };
 
-    render_schedule(stdout, &view, &render_opts)
+    if args.oneline {
+        let Some(next) = view.next_prayer.as_ref() else {
+            return Err(PrayError::Network(
+                "next prayer time unavailable".to_string(),
+            ));
+        };
+        render_oneline(stdout, next, &render_opts)
+    } else {
+        render_schedule(stdout, &view, &render_opts)
+    }
 }
 
 /// Runs the `pray config` subcommand.

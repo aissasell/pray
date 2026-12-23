@@ -8,6 +8,9 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default response read timeout for HTTP requests.
 pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Tightened total request timeout budget used in `--oneline` prompt mode.
+pub const ONELINE_TIMEOUT: Duration = Duration::from_millis(300);
+
 /// Minimal synchronous HTTP transport seam.
 ///
 /// Implementations must redact sensitive query parameters (such as `api_key`)
@@ -35,6 +38,15 @@ impl UreqHttpClient {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(connect_timeout)
             .timeout_read(read_timeout)
+            .user_agent(&format!("pray/{}", env!("CARGO_PKG_VERSION")))
+            .build();
+        Self { agent }
+    }
+
+    /// Creates a new [`UreqHttpClient`] capped to a single overall request timeout.
+    pub fn with_total_timeout(timeout: Duration) -> Self {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(timeout)
             .user_agent(&format!("pray/{}", env!("CARGO_PKG_VERSION")))
             .build();
         Self { agent }
