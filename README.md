@@ -2,7 +2,7 @@
 
 A fast, lightweight Rust CLI tool that fetches daily Islamic prayer times from [IslamicAPI](https://islamicapi.com) (`https://islamicapi.com/api/v1`) and prints them cleanly in your terminal with optional colors and Nerd Font icons.
 
-> **Status:** Early development — specification and architecture are finalized; implementation is in progress. See [spec.md](spec.md) and [architecture.md](architecture.md) for the full design.
+> **Documentation:** [aissasell.github.io/pray](https://aissasell.github.io/pray/) · [spec.md](spec.md) · [architecture.md](architecture.md) · [CHANGELOG.md](CHANGELOG.md)
 
 ## Features
 
@@ -18,6 +18,7 @@ A fast, lightweight Rust CLI tool that fetches daily Islamic prayer times from [
 - **Colors & Nerd Font icons with graceful fallbacks** — `--icons auto|nerd|emoji|ascii|none`, `--color auto|always|never`, full `NO_COLOR` / `CLICOLOR_FORCE` support, and automatic plain degradation when piped.
 - **Date navigation** — view `--tomorrow` or any `--date YYYY-MM-DD`.
 - **Fast & lightweight** — synchronous Rust binary (`ureq` + `rustls`, no Tokio runtime) with local XDG disk caching (`prayer` 24h, `geo` 30d, `ip` 30m) and automatic offline stale-cache fallback.
+- **Shell prompt & status-bar mode (`--oneline`)** — single-line output for Starship, tmux, and Waybar with automatic `300 ms` total HTTP timeout, clean stale fallback without offline footer, and silent empty output on unrecoverable failures.
 - **Secret-safe configuration** — `pray init` writes `config.toml` with `0600` permissions on Unix; `pray config show` masks your API key by default.
 
 ## Sample Output
@@ -58,7 +59,7 @@ ASCII fallback (`--icons ascii` or piped output):
 
 ## Prerequisites
 
-1. **IslamicAPI key:** Sign up at [islamicapi.com](https://islamicapi.com) to obtain an API key.
+1. **IslamicAPI key:** Generate a free API key at [islamicapi.com/dashboard/api-key/](https://islamicapi.com/dashboard/api-key/).
 2. **Rust toolchain:** Rust 2021 edition (install via [rustup](https://rustup.rs)).
 3. **Nerd Font (optional):** For crisp icons in `nerd` mode, use a patched font such as [JetBrainsMono Nerd Font](https://www.nerdfonts.com) or FiraCode Nerd Font. Without one, pass `--icons emoji`, `--icons ascii`, or `--icons none`.
 
@@ -129,6 +130,9 @@ Precedence order: **CLI flags > environment variables (`ISLAMICAPI_KEY`, `PRAY_M
 # Today's prayer times (uses config default or IP auto-detection)
 pray
 
+# Single-line output for shell prompts (Starship, tmux, Waybar)
+pray --oneline --icons nerd
+
 # Include auxiliary times (Imsak, Midnight, Last Third) & prohibited times
 pray --all
 
@@ -179,11 +183,11 @@ pray cache clear
 | `3` | Authentication (`401`/`403`, missing key) or config error |
 | `4` | Location resolution error (geocoding / IP lookup failed) |
 
-## Shell Prompt Integration (Planned — v1.1)
+## Shell Prompt Integration
 
-A single-line `--oneline` root flag is planned for v1.1 — see [spec.md](spec.md) §11. It automatically inherits offline stale-cache fallback, tightens HTTP refreshes to `300 ms`, and stays silent on unrecoverable cold misses so prompts never stall or show errors.
+Use `--oneline` to display the next obligatory prayer countdown on a single line in Starship, tmux, or Waybar. It automatically inherits offline stale-cache fallback (omitting the offline footer), tightens HTTP refreshes to `300 ms`, and stays silent on unrecoverable cold misses so prompts never stall or show errors.
 
-Example `~/.config/starship.toml` snippet (once v1.1 ships):
+Example `~/.config/starship.toml` snippet:
 
 ```toml
 # Place $custom.pray wherever you want in your prompt format
@@ -198,6 +202,8 @@ format = "[$output]($style) "
 
 *(Prefer a fixed icon? Pass `--icons none` and let Starship draw `symbol = "󰖔 "`.)*
 
+For tmux and Waybar snippets, see the [Shell Prompt & Status Bars guide](https://aissasell.github.io/pray/guides/prompt-integration/).
+
 ## Privacy Note
 
 - `pray` sends your latitude and longitude to `https://islamicapi.com/api/v1` to retrieve prayer times.
@@ -207,8 +213,10 @@ format = "[$output]($style) "
 
 ## Documentation & Development
 
+- [aissasell.github.io/pray](https://aissasell.github.io/pray/) — Astro Starlight documentation site (source in `docs/`).
 - [spec.md](spec.md) — complete CLI, configuration, location, API, UX, caching, and exit-code specification.
 - [architecture.md](architecture.md) — module layout, traits, DTO anti-corruption layer, crate plan, ADRs, and testing strategy.
+- [CHANGELOG.md](CHANGELOG.md) — release history.
 
 Standard validation commands:
 

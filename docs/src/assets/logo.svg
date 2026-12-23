@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <radialGradient id="tile-glow" cx="50%" cy="38%" r="70%">
+      <stop offset="0%" stop-color="#173a32" />
+      <stop offset="100%" stop-color="#0b1513" />
+    </radialGradient>
+    <linearGradient id="gold" x1="24" y1="20" x2="104" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f3d999" />
+      <stop offset="50%" stop-color="#e5c07b" />
+      <stop offset="100%" stop-color="#c49445" />
+    </linearGradient>
+    <linearGradient id="arch-fill" x1="64" y1="30" x2="64" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1f5145" />
+      <stop offset="100%" stop-color="#0f2822" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded terminal tile -->
+  <rect x="6" y="6" width="116" height="116" rx="24" fill="url(#tile-glow)" stroke="#2c5e52" stroke-width="3.5" />
+
+  <!-- Subtle outer Rub el Hizb (8-pointed Islamic star) silhouette -->
+  <path
+    d="M 64 18.75 L 77.25 32 L 96 32 L 96 50.75 L 109.25 64 L 96 77.25 L 96 96 L 77.25 96 L 64 109.25 L 50.75 96 L 32 96 L 32 77.25 L 18.75 64 L 32 50.75 L 32 32 L 50.75 32 Z"
+    fill="#102b25"
+    stroke="url(#gold)"
+    stroke-width="3.2"
+    stroke-linejoin="round"
+  />
+
+  <!-- Inner mihrab arch framing the crescent -->
+  <path
+    d="M 41 85 L 41 62 C 41 48 51 39 64 31 C 77 39 87 48 87 62 L 87 85 Z"
+    fill="url(#arch-fill)"
+    stroke="#3da388"
+    stroke-width="1.5"
+    stroke-opacity="0.55"
+    stroke-linejoin="round"
+  />
+
+  <!-- Crescent moon (Hilal) & 4-point star -->
+  <g transform="translate(64 63.5) scale(0.9) rotate(-24) translate(-64 -64)">
+    <path
+      d="M 76.5 48.39 A 20 20 0 1 0 76.5 79.61 A 16 16 0 1 1 76.5 48.39 Z"
+      fill="url(#gold)"
+    />
+    <path
+      d="M 77 50.5 L 79 56.5 L 85 58.5 L 79 60.5 L 77 66.5 L 75 60.5 L 69 58.5 L 75 56.5 Z"
+      fill="#f6e3b3"
+    />
+  </g>
+</svg>
