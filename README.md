@@ -67,12 +67,14 @@ ASCII fallback (`--icons ascii` or piped output):
 Build and install from source:
 
 ```bash
-cargo install --path .
+cargo install --git https://github.com/aissasell/pray
 ```
 
 Or compile a release binary:
 
 ```bash
+git clone https://github.com/aissasell/pray
+cd pray
 cargo build --release
 # binary at ./target/release/pray
 ```
