@@ -1,7 +1,7 @@
 # Maintainer: Salem Ben Aissa <aissasell@gmail.com>
 
 pkgname=pray
-pkgver=0.1.1
+pkgver=0.1.2
 pkgrel=1
 pkgdesc="Fast Rust CLI for daily Islamic prayer times via IslamicAPI"
 arch=('x86_64' 'aarch64')
