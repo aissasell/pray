@@ -15,6 +15,15 @@ export default defineConfig({
         alt: 'pray logo',
       },
       customCss: ['./src/styles/custom.css'],
+      head: [
+        {
+          tag: 'link',
+          attrs: {
+            rel: 'stylesheet',
+            href: 'https://cdn.jsdelivr.net/gh/mshaugh/nerdfont-webfonts@v3.3.0/build/symbols-nerd-font-mono.css',
+          },
+        },
+      ],
       social: [
         {
           icon: 'github',

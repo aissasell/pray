@@ -43,13 +43,13 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
     Fetches today's 5 obligatory prayers plus <code>Sunrise</code> from IslamicAPI v1, displays Gregorian and Hijri dates, computes countdowns in the location's IANA timezone, and wraps around to tomorrow's <code>Fajr</code> after <code>Isha</code>.
   </Card>
   <Card title="Smart 5-Step Location Resolution" icon="magnifier">
-    Works out of the box with IP auto-detection, or use explicit coordinates (<code>--lat</code> / <code>--lon</code>), city and country (<code>--city</code> / <code>--country</code> via Open-Meteo), <code>--auto</code>, or saved defaults in <code>config.toml</code>.
+    Works out of the box with IP auto-detection, or use explicit coordinates (<code>{'--lat'}</code> / <code>{'--lon'}</code>), city and country (<code>{'--city'}</code> / <code>{'--country'}</code> via Open-Meteo), <code>{'--auto'}</code>, or saved defaults in <code>config.toml</code>.
   </Card>
   <Card title="Nerd Font Icons & Graceful Fallbacks" icon="star">
-    Uses Material Design Nerd Font glyphs and colors in interactive terminals, with <code>--icons nerd|emoji|ascii|none</code>, <code>--color</code>, <code>NO_COLOR</code>, <code>CLICOLOR_FORCE</code>, and clean plain output when piped.
+    Uses Material Design Nerd Font glyphs and colors in interactive terminals, with <code>{'--icons nerd|emoji|ascii|none'}</code>, <code>{'--color'}</code>, <code>NO_COLOR</code>, <code>CLICOLOR_FORCE</code>, and clean plain output when piped.
   </Card>
   <Card title="Shell Prompt & Status Bars" icon="rocket">
-    Run <code>pray --oneline</code> in Starship, tmux, or Waybar. Automatically tightens HTTP refreshes to <code>300 ms</code>, uses cached/stale data offline, and stays silent on unrecoverable cold misses so prompts never stall.
+    Run <code>{'pray --oneline'}</code> in Starship, tmux, or Waybar. Automatically tightens HTTP refreshes to <code>300 ms</code>, uses cached/stale data offline, and stays silent on unrecoverable cold misses so prompts never stall.
   </Card>
   <Card title="Offline Stale-Cache Resilience" icon="laptop">
     Synchronous Rust binary (<code>ureq</code> + <code>rustls</code>, no async runtime) with XDG JSON caching (<code>prayer</code> 24h, <code>geo</code> 30d, <code>ip</code> 30m) and automatic fallback to stale cached entries when offline or rate-limited.

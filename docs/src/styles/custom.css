@@ -2,6 +2,9 @@
 
 /* Dark mode */
 :root {
+	--sl-font-mono: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas,
+		'DejaVu Sans Mono', 'Symbols Nerd Font Mono', monospace;
+	--ec-codeFontFml: var(--sl-font-mono);
 	--sl-color-accent-low: #102a24;
 	--sl-color-accent: #3da388;
 	--sl-color-accent-high: #e6c37a;
