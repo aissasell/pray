@@ -65,7 +65,52 @@ ASCII fallback (`--icons ascii` or piped output):
 
 ## Installation
 
-Build and install from source:
+### Linux & macOS (Recommended)
+
+```sh
+curl -fsSL https://aissasell.github.io/pray/install.sh | sh
+```
+
+On Fedora, Debian/Ubuntu, and Arch Linux, this configures the native Copr (`dnf`), APT (`apt`), or Pacman (`pacman`) repository automatically. Elsewhere (or with `--standalone`), it installs the prebuilt binary into `~/.local/bin`.
+
+### Debian & Ubuntu (APT)
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL https://aissasell.github.io/apt/pubkey.gpg -o /etc/apt/keyrings/aissasell.asc && sudo chmod 0644 /etc/apt/keyrings/aissasell.asc
+echo "deb [signed-by=/etc/apt/keyrings/aissasell.asc] https://aissasell.github.io/apt stable main" | sudo tee /etc/apt/sources.list.d/aissasell.list
+sudo apt update && sudo apt install pray
+```
+
+### Fedora (Copr)
+
+```bash
+sudo dnf copr enable aissasell/pray
+sudo dnf install pray
+```
+
+### Arch Linux (Pacman)
+
+```bash
+curl -fsSL https://aissasell.github.io/arch/pubkey.gpg | sudo pacman-key --add -
+sudo pacman-key --lsign-key aissasell@gmail.com
+printf '\n[aissasell]\nServer = https://aissasell.github.io/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu pray
+```
+
+### Prebuilt Standalone Binaries
+
+```sh
+# Linux & macOS
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/aissasell/pray/releases/latest/download/pray-installer.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/aissasell/pray/releases/latest/download/pray-installer.ps1 | iex"
+```
+
+### Build and Install from Source
 
 ```bash
 cargo install --git https://github.com/aissasell/pray
@@ -229,4 +274,4 @@ cargo test --doc
 
 ## License
 
-TBD — no license has been selected in `Cargo.toml` yet.
+MIT — see [LICENSE](LICENSE).

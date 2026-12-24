@@ -1,0 +1,480 @@
+name: Linux Packages (DEB, RPM, Arch, APT & Pacman)
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing GitHub Release tag to package (e.g. 0.1.1)"
+        required: true
+        type: string
+      pkgrel:
+        description: "Package release number (e.g. 2 to republish a fixed package for an existing tag)"
+        required: false
+        default: "1"
+        type: string
+      publish_apt:
+        description: "Also publish .deb packages to the GitHub Pages APT repo (aissasell/apt)"
+        required: false
+        default: true
+        type: boolean
+      publish_arch:
+        description: "Also publish Arch packages to the GitHub Pages Pacman repo (aissasell/arch)"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: packages-${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  NFPM_VERSION: "2.49.0"
+  APT_REPO: "aissasell/apt"
+  ARCH_REPO: "aissasell/arch"
+
+jobs:
+  build-and-upload:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+    steps:
+      - name: Checkout packaging config
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Resolve release metadata
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          TAG="${INPUT_TAG:-$RUN_TAG}"
+          if [ -z "$TAG" ]; then
+            echo "::error::Could not determine release tag."
+            exit 1
+          fi
+          IS_PRERELEASE="$(gh release view "$TAG" --json isPrerelease -q .isPrerelease)"
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Install nFPM
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          deb="nfpm_${NFPM_VERSION}_amd64.deb"
+          base="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}"
+          curl --proto '=https' --tlsv1.2 -fsSL "${base}/${deb}" -o "${tmp}/${deb}"
+          curl --proto '=https' --tlsv1.2 -fsSL "${base}/checksums.txt" -o "${tmp}/checksums.txt"
+          (cd "$tmp" && grep -E "[[:space:]]${deb}\$" checksums.txt | sha256sum -c -)
+          sudo dpkg -i "${tmp}/${deb}"
+          nfpm --version
+
+      - name: Download cargo-dist Linux tarballs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          mkdir -p work/tarballs dist
+          gh release download "$TAG" \
+            --pattern 'pray-x86_64-unknown-linux-gnu.tar.xz' \
+            --pattern 'pray-aarch64-unknown-linux-gnu.tar.xz' \
+            --dir work/tarballs
+
+      - name: Build .deb, .rpm, and .pkg.tar.zst packages
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          RELEASE: ${{ inputs.pkgrel || '1' }}
+        run: |
+          set -euo pipefail
+          for pair in "amd64:x86_64-unknown-linux-gnu" "arm64:aarch64-unknown-linux-gnu"; do
+            ARCH="${pair%%:*}"
+            TARGET="${pair#*:}"
+            mkdir -p "work/${ARCH}"
+            tar -xJf "work/tarballs/pray-${TARGET}.tar.xz" -C "work/${ARCH}"
+            export ARCH
+            export SRC_DIR="work/${ARCH}/pray-${TARGET}"
+            envsubst '${ARCH} ${VERSION} ${RELEASE} ${SRC_DIR}' < packaging/nfpm.yaml > "work/${ARCH}/nfpm.yaml"
+            nfpm package --config "work/${ARCH}/nfpm.yaml" --packager deb --target dist/
+            nfpm package --config "work/${ARCH}/nfpm.yaml" --packager rpm --target dist/
+            nfpm package --config "work/${ARCH}/nfpm.yaml" --packager archlinux --target dist/
+          done
+
+          # Verify every package actually bundles /usr/bin/pray and is non-trivial in size
+          for f in dist/*.deb; do
+            [ -f "$f" ] || { echo "::error::No .deb packages generated"; exit 1; }
+            size="$(wc -c < "$f")"
+            listing="$(dpkg-deb -c "$f")"
+            if [ "$size" -le 500000 ] || ! grep -q 'usr/bin/pray' <<< "$listing"; then
+              echo "::error::Invalid or empty .deb package: $f (${size} bytes)"
+              exit 1
+            fi
+          done
+          for f in dist/*.pkg.tar.zst; do
+            [ -f "$f" ] || { echo "::error::No .pkg.tar.zst packages generated"; exit 1; }
+            size="$(wc -c < "$f")"
+            listing="$(tar --zstd -tf "$f")"
+            if [ "$size" -le 500000 ] || ! grep -qE '(^|\./)usr/bin/pray$' <<< "$listing"; then
+              echo "::error::Invalid or empty Arch package: $f (${size} bytes)"
+              exit 1
+            fi
+          done
+          for f in dist/*.rpm; do
+            [ -f "$f" ] || { echo "::error::No .rpm packages generated"; exit 1; }
+            size="$(wc -c < "$f")"
+            if [ "$size" -le 500000 ]; then
+              echo "::error::Invalid or empty .rpm package: $f (${size} bytes)"
+              exit 1
+            fi
+            if command -v rpm >/dev/null 2>&1; then
+              listing="$(rpm -qpl "$f")"
+              if ! grep -q '^/usr/bin/pray$' <<< "$listing"; then
+                echo "::error::RPM package missing /usr/bin/pray: $f"
+                exit 1
+              fi
+            fi
+          done
+
+          (
+            cd dist
+            for f in *.deb *.rpm *.pkg.tar.zst; do
+              sha256sum "$f" > "${f}.sha256"
+            done
+          )
+          ls -lh dist/
+
+      - name: Upload .deb, .rpm, and .pkg.tar.zst to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          gh release upload "$TAG" dist/*.deb dist/*.rpm dist/*.pkg.tar.zst dist/*.sha256 --clobber
+
+      - name: Update GitHub Release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release view "$TAG" --json body -q .body > /tmp/release-body.md
+          python3 packaging/update-release-notes.py \
+            --body-file /tmp/release-body.md \
+            --dist-dir dist \
+            --repo "$REPO" \
+            --tag "$TAG" \
+            --output /tmp/release-body-updated.md
+          gh release edit "$TAG" --notes-file /tmp/release-body-updated.md
+
+      - name: Upload .deb packages for APT publishing
+        uses: actions/upload-artifact@v4
+        with:
+          name: deb-packages
+          path: dist/*.deb
+
+      - name: Upload Arch packages for Pacman publishing
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-packages
+          path: dist/*.pkg.tar.zst
+
+  publish-apt:
+    needs: build-and-upload
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.publish_apt) ||
+      (github.event_name != 'workflow_dispatch' && needs.build-and-upload.outputs.is_prerelease != 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check APT repository secrets
+        env:
+          APT_REPO_TOKEN: ${{ secrets.APT_REPO_TOKEN }}
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APT_REPO_TOKEN" ] || [ -z "$APT_GPG_PRIVATE_KEY" ]; then
+            echo "::error::Missing APT_REPO_TOKEN or APT_GPG_PRIVATE_KEY secret. Configure both in aissasell/pray repository secrets (or set publish_apt=false on workflow_dispatch to skip APT publishing)."
+            exit 1
+          fi
+
+      - name: Install APT indexing and signing tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils gnupg
+
+      - name: Download .deb packages
+        uses: actions/download-artifact@v4
+        with:
+          name: deb-packages
+          path: new-debs
+
+      - name: Clone APT repository
+        env:
+          APT_REPO_TOKEN: ${{ secrets.APT_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          auth_b64="$(printf 'x-access-token:%s' "$APT_REPO_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+            clone "https://github.com/${APT_REPO}.git" apt-repo
+          cd apt-repo
+          if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+            git checkout -b main
+          fi
+
+      - name: Update pool, regenerate multi-arch APT indices, and sign
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+
+          if [ -n "${APT_GPG_PASSPHRASE:-}" ]; then
+            PASS_FILE="$GNUPGHOME/passphrase"
+            (umask 077 && printf '%s' "$APT_GPG_PASSPHRASE" > "$PASS_FILE")
+            printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --pinentry-mode loopback --passphrase-file "$PASS_FILE" --import
+          else
+            printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          fi
+          KEY_ID="$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')"
+          if [ -z "$KEY_ID" ]; then
+            echo "::error::Failed to read GPG key fingerprint from APT_GPG_PRIVATE_KEY."
+            exit 1
+          fi
+
+          cd apt-repo
+          mkdir -p pool/main/p/pray dists/stable/main/binary-amd64 dists/stable/main/binary-arm64
+          cp -f ../new-debs/*.deb pool/main/p/pray/
+
+          gpg --batch --yes --armor --export "$KEY_ID" > pubkey.gpg
+          touch .nojekyll
+          if [ ! -f public/packages/pray.html ]; then
+            mkdir -p public/packages
+            cat > public/packages/pray.html << 'EOF'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head><meta charset="utf-8"><title>aissasell APT Repository — pray</title></head>
+          <body>
+            <h1>aissasell APT Repository — pray</h1>
+            <pre>sudo install -d -m 0755 /etc/apt/keyrings
+          sudo curl -fsSL https://aissasell.github.io/apt/pubkey.gpg -o /etc/apt/keyrings/aissasell.asc
+          sudo chmod 0644 /etc/apt/keyrings/aissasell.asc
+          echo "deb [signed-by=/etc/apt/keyrings/aissasell.asc] https://aissasell.github.io/apt stable main" | sudo tee /etc/apt/sources.list.d/aissasell.list
+          sudo apt update && sudo apt install pray</pre>
+          </body>
+          </html>
+          EOF
+          fi
+
+          for arch in amd64 arm64; do
+            dpkg-scanpackages --multiversion --arch "$arch" pool/main > "dists/stable/main/binary-${arch}/Packages"
+            gzip -9knf "dists/stable/main/binary-${arch}/Packages"
+          done
+
+          rm -f dists/stable/Release dists/stable/Release.gpg dists/stable/InRelease
+          apt-ftparchive \
+            -o APT::FTPArchive::Release::Origin="aissasell" \
+            -o APT::FTPArchive::Release::Label="aissasell APT Repository" \
+            -o APT::FTPArchive::Release::Suite="stable" \
+            -o APT::FTPArchive::Release::Codename="stable" \
+            -o APT::FTPArchive::Release::Architectures="amd64 arm64" \
+            -o APT::FTPArchive::Release::Components="main" \
+            -o APT::FTPArchive::Release::Description="Debian and Ubuntu APT repository by aissasell" \
+            release dists/stable > ../Release.tmp
+          mv ../Release.tmp dists/stable/Release
+
+          GPG_SIGN_ARGS=(--batch --yes --digest-algo SHA256 -u "$KEY_ID")
+          if [ -n "${APT_GPG_PASSPHRASE:-}" ]; then
+            printf '%s' "$APT_GPG_PASSPHRASE" | gpg "${GPG_SIGN_ARGS[@]}" --pinentry-mode loopback --passphrase-fd 0 -abs -o dists/stable/Release.gpg dists/stable/Release
+            printf '%s' "$APT_GPG_PASSPHRASE" | gpg "${GPG_SIGN_ARGS[@]}" --pinentry-mode loopback --passphrase-fd 0 --clearsign -o dists/stable/InRelease dists/stable/Release
+          else
+            gpg "${GPG_SIGN_ARGS[@]}" -abs -o dists/stable/Release.gpg dists/stable/Release
+            gpg "${GPG_SIGN_ARGS[@]}" --clearsign -o dists/stable/InRelease dists/stable/Release
+          fi
+
+      - name: Commit and push APT repository
+        env:
+          TAG: ${{ needs.build-and-upload.outputs.tag }}
+          APT_REPO_TOKEN: ${{ secrets.APT_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd apt-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to APT repository."
+            exit 0
+          fi
+          git commit -m "Release pray ${TAG}"
+          auth_b64="$(printf 'x-access-token:%s' "$APT_REPO_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+            push origin HEAD:main
+
+  publish-arch:
+    needs: build-and-upload
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.publish_arch) ||
+      (github.event_name != 'workflow_dispatch' && needs.build-and-upload.outputs.is_prerelease != 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Arch repository secrets
+        env:
+          ARCH_REPO_TOKEN: ${{ secrets.ARCH_REPO_TOKEN || secrets.APT_REPO_TOKEN }}
+          ARCH_GPG_PRIVATE_KEY: ${{ secrets.ARCH_GPG_PRIVATE_KEY || secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$ARCH_REPO_TOKEN" ] || [ -z "$ARCH_GPG_PRIVATE_KEY" ]; then
+            echo "::error::Missing ARCH_REPO_TOKEN/APT_REPO_TOKEN or ARCH_GPG_PRIVATE_KEY/APT_GPG_PRIVATE_KEY secret. Configure both in aissasell/pray repository secrets (or set publish_arch=false on workflow_dispatch to skip Arch publishing)."
+            exit 1
+          fi
+
+      - name: Install GPG tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gnupg
+
+      - name: Download Arch packages
+        uses: actions/download-artifact@v4
+        with:
+          name: arch-packages
+          path: new-arch-pkgs
+
+      - name: Clone Arch repository
+        env:
+          ARCH_REPO_TOKEN: ${{ secrets.ARCH_REPO_TOKEN || secrets.APT_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          auth_b64="$(printf 'x-access-token:%s' "$ARCH_REPO_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+            clone "https://github.com/${ARCH_REPO}.git" arch-repo
+          cd arch-repo
+          if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+            git checkout -b main
+          fi
+
+      - name: Update Pacman database and sign packages
+        env:
+          ARCH_GPG_PRIVATE_KEY: ${{ secrets.ARCH_GPG_PRIVATE_KEY || secrets.APT_GPG_PRIVATE_KEY }}
+          ARCH_GPG_PASSPHRASE: ${{ secrets.ARCH_GPG_PASSPHRASE || secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+
+          if [ -n "${ARCH_GPG_PASSPHRASE:-}" ]; then
+            PASS_FILE="$GNUPGHOME/passphrase"
+            (umask 077 && printf '%s' "$ARCH_GPG_PASSPHRASE" > "$PASS_FILE")
+            printf '%s\n' "$ARCH_GPG_PRIVATE_KEY" | gpg --batch --pinentry-mode loopback --passphrase-file "$PASS_FILE" --import
+          else
+            printf '%s\n' "$ARCH_GPG_PRIVATE_KEY" | gpg --batch --import
+          fi
+          KEY_ID="$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')"
+          if [ -z "$KEY_ID" ]; then
+            echo "::error::Failed to read GPG key fingerprint from ARCH_GPG_PRIVATE_KEY / APT_GPG_PRIVATE_KEY."
+            exit 1
+          fi
+
+          sign_detached_bin() {
+            local file="$1"
+            local sig="${file}.sig"
+            local args=(--batch --yes --digest-algo SHA256 -u "$KEY_ID" --detach-sign -o "$sig")
+            if [ -n "${ARCH_GPG_PASSPHRASE:-}" ]; then
+              printf '%s' "$ARCH_GPG_PASSPHRASE" | gpg "${args[@]}" --pinentry-mode loopback --passphrase-fd 0 "$file"
+            else
+              gpg "${args[@]}" "$file"
+            fi
+          }
+
+          cd arch-repo
+          gpg --batch --yes --armor --export "$KEY_ID" > pubkey.gpg
+          touch .nojekyll
+          if [ ! -f index.html ]; then
+            cat > index.html << 'EOF'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head><meta charset="utf-8"><title>aissasell Arch Linux Repository</title></head>
+          <body>
+            <h1>aissasell Arch Linux Repository</h1>
+            <pre>curl -fsSL https://aissasell.github.io/arch/pubkey.gpg | sudo pacman-key --add -
+          sudo pacman-key --lsign-key aissasell@gmail.com
+          printf '\n[aissasell]\nServer = https://aissasell.github.io/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+          sudo pacman -Syu pray</pre>
+          </body>
+          </html>
+          EOF
+          fi
+
+          for arch in x86_64 aarch64; do
+            mkdir -p "$arch"
+            new_pkgs=()
+            for pkg in ../new-arch-pkgs/*-"${arch}".pkg.tar.zst; do
+              [ -f "$pkg" ] || continue
+              pkg_name="$(basename "$pkg")"
+              dest="${arch}/${pkg_name}"
+              cp -f "$pkg" "$dest"
+              sign_detached_bin "$dest"
+              new_pkgs+=("/work/${arch}/${pkg_name}")
+            done
+
+            if [ "${#new_pkgs[@]}" -gt 0 ]; then
+              docker run --rm --network none -u "$(id -u):$(id -g)" \
+                -v "$PWD/${arch}:/work/${arch}" -w /work archlinux:latest \
+                repo-add -R "/work/${arch}/aissasell.db.tar.gz" "${new_pkgs[@]}"
+            fi
+
+            rm -f "${arch}/aissasell.db.tar.gz.old" "${arch}/aissasell.files.tar.gz.old"
+
+            # Remove orphaned package signatures left over after repo-add -R
+            for sig in "${arch}"/*.pkg.tar.zst.sig; do
+              [ -e "$sig" ] || continue
+              if [ ! -f "${sig%.sig}" ]; then
+                rm -f "$sig"
+              fi
+            done
+
+            sign_detached_bin "${arch}/aissasell.db.tar.gz"
+            sign_detached_bin "${arch}/aissasell.files.tar.gz"
+
+            # Replace symlinks created by repo-add with real files for GitHub Pages
+            rm -f "${arch}/aissasell.db" "${arch}/aissasell.db.sig" "${arch}/aissasell.files" "${arch}/aissasell.files.sig"
+            cp -f "${arch}/aissasell.db.tar.gz" "${arch}/aissasell.db"
+            cp -f "${arch}/aissasell.db.tar.gz.sig" "${arch}/aissasell.db.sig"
+            cp -f "${arch}/aissasell.files.tar.gz" "${arch}/aissasell.files"
+            cp -f "${arch}/aissasell.files.tar.gz.sig" "${arch}/aissasell.files.sig"
+          done
+
+      - name: Commit and push Arch repository
+        env:
+          TAG: ${{ needs.build-and-upload.outputs.tag }}
+          ARCH_REPO_TOKEN: ${{ secrets.ARCH_REPO_TOKEN || secrets.APT_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd arch-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to Arch repository."
+            exit 0
+          fi
+          git commit -m "Release pray ${TAG}"
+          auth_b64="$(printf 'x-access-token:%s' "$ARCH_REPO_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+            push origin HEAD:main

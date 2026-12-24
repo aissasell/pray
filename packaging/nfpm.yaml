@@ -1,0 +1,34 @@
+name: "pray"
+arch: "${ARCH}"
+platform: "linux"
+version: "${VERSION}"
+version_schema: "semver"
+release: "${RELEASE}"
+section: "utils"
+priority: "optional"
+maintainer: "Salem Ben Aissa <aissasell@gmail.com>"
+description: |
+  Fast Rust CLI for daily Islamic prayer times via IslamicAPI
+  pray fetches daily Islamic prayer times and displays them with Nerd Font
+  icons, timezone-aware countdowns, offline stale-cache fallback, and
+  single-line shell prompt output (--oneline).
+homepage: "https://github.com/aissasell/pray"
+license: "MIT"
+
+contents:
+  - src: "${SRC_DIR}/pray"
+    dst: "/usr/bin/pray"
+    file_info:
+      mode: 0755
+  - src: "${SRC_DIR}/README.md"
+    dst: "/usr/share/doc/pray/README.md"
+    type: doc
+  - src: "${SRC_DIR}/LICENSE"
+    dst: "/usr/share/licenses/pray/LICENSE"
+    type: doc
+
+overrides:
+  archlinux:
+    depends:
+      - gcc-libs
+      - glibc

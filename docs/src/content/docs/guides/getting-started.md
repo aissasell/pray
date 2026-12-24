@@ -13,6 +13,61 @@ description: Install pray, obtain an IslamicAPI key, configure defaults with pra
 
 ## Installation
 
+### Linux & macOS (Recommended)
+
+```sh
+curl -fsSL https://aissasell.github.io/pray/install.sh | sh
+```
+
+On standard Fedora, Debian/Ubuntu, and Arch Linux systems (with `sudo`), this configures the Copr (`dnf`), APT (`apt`), or Pacman (`pacman`) repository automatically so `pray` updates alongside your OS packages. On macOS, other Linux distributions, non-root shells, or when forcing standalone mode (`curl -fsSL https://aissasell.github.io/pray/install.sh | sh -s -- --standalone`), it installs the prebuilt standalone binary into `~/.local/bin`.
+
+### Prebuilt Standalone Binaries
+
+**Linux & macOS (Standalone Shell):**
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/aissasell/pray/releases/latest/download/pray-installer.sh | sh
+```
+
+**Windows (PowerShell):**
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/aissasell/pray/releases/latest/download/pray-installer.ps1 | iex"
+```
+
+### Debian & Ubuntu (APT)
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL https://aissasell.github.io/apt/pubkey.gpg -o /etc/apt/keyrings/aissasell.asc && sudo chmod 0644 /etc/apt/keyrings/aissasell.asc
+echo "deb [signed-by=/etc/apt/keyrings/aissasell.asc] https://aissasell.github.io/apt stable main" | sudo tee /etc/apt/sources.list.d/aissasell.list
+sudo apt update && sudo apt install pray
+```
+
+### Fedora (Copr)
+
+```bash
+sudo dnf copr enable aissasell/pray
+sudo dnf install pray
+```
+
+### Arch Linux (Pacman)
+
+```bash
+curl -fsSL https://aissasell.github.io/arch/pubkey.gpg | sudo pacman-key --add -
+sudo pacman-key --lsign-key aissasell@gmail.com
+printf '\n[aissasell]\nServer = https://aissasell.github.io/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu pray
+```
+
+Or build from source natively on Arch Linux using the included [`packaging/arch/PKGBUILD`](https://github.com/aissasell/pray/blob/main/packaging/arch/PKGBUILD):
+
+```bash
+git clone https://github.com/aissasell/pray.git
+cd pray/packaging/arch
+makepkg -si
+```
+
 ### Install from Git with Cargo
 
 ```sh
