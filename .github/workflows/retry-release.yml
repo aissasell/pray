@@ -20,7 +20,10 @@ jobs:
       - name: Rerun latest failed release workflow
         env:
           GH_TOKEN: ${{ github.token }}
+<<<<<<< HEAD
           GH_REPO: ${{ github.repository }}
+=======
+>>>>>>> b1d9e1a83613ed3de8df1500f414c4166a19d135
         run: |
           set -euo pipefail
 
