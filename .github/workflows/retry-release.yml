@@ -1,0 +1,63 @@
+name: Retry Failed Releases
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: retry-failed-releases
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun latest failed release workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          latest_json="$(gh run list \
+            --workflow=release.yml \
+            --event=push \
+            --limit=1 \
+            --json databaseId,status,conclusion,createdAt,headBranch)"
+
+          count="$(jq 'length' <<< "$latest_json")"
+          if [ "$count" -eq 0 ]; then
+            echo "No push runs found for release.yml."
+            exit 0
+          fi
+
+          run_id="$(jq -r '.[0].databaseId' <<< "$latest_json")"
+          status="$(jq -r '.[0].status' <<< "$latest_json")"
+          conclusion="$(jq -r '.[0].conclusion' <<< "$latest_json")"
+          created_at="$(jq -r '.[0].createdAt' <<< "$latest_json")"
+          head_branch="$(jq -r '.[0].headBranch' <<< "$latest_json")"
+
+          echo "Latest push run: id=$run_id ref=$head_branch status=$status conclusion=$conclusion createdAt=$created_at"
+
+          if [ "$status" != "completed" ] || [ "$conclusion" != "failure" ]; then
+            echo "Latest release run does not need retrying."
+            exit 0
+          fi
+
+          now_epoch="$(date -u +%s)"
+          created_epoch="$(date -u -d "$created_at" +%s)"
+          age_secs="$((now_epoch - created_epoch))"
+          max_age_secs="$((72 * 3600))"
+
+          if [ "$age_secs" -gt "$max_age_secs" ]; then
+            echo "Latest failed release run is older than 72 hours (${age_secs}s); skipping automatic retry."
+            exit 0
+          fi
+
+          echo "Retrying failed jobs for release run $run_id ($head_branch)..."
+          gh run rerun "$run_id" --failed
