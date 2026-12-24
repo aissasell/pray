@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-23
+
+### Added
+
+- **Multi-distro packaging & release automation** (`dist-workspace.toml`, `.github/workflows/release.yml`, `.github/workflows/packages.yml`, `.github/workflows/copr.yml`, `pray.spec`, `.copr/Makefile`, `packaging/nfpm.yaml`, `packaging/update-release-notes.py`, `packaging/arch/PKGBUILD`): Added `cargo-dist` cross-platform release builds, Linux `.deb`/`.rpm`/`.pkg.tar.zst` packaging, GitHub Pages APT (`aissasell/apt`) and Pacman (`aissasell/arch`) publishing, and Fedora Copr (`aissasell/pray`) builds.
+- **Smart installer** (`docs/public/install.sh`): Added Linux/macOS installer with automatic Copr/APT/Pacman repository setup and standalone fallback.
+- **License & Cargo metadata** (`LICENSE`, `Cargo.toml`): Added MIT license and `repository` / `[profile.dist]` configuration.
+- **Nerd Font webfont in docs** (`docs/astro.config.mjs`, `docs/src/styles/custom.css`): Added `Symbols Nerd Font Mono` via CDN so Nerd Font icons render inside code blocks and inline code.
+
+### Fixed
+
+- **Docs landing page flags** (`docs/src/content/docs/index.mdx`): Prevented Smartypants from converting `--` into en-dashes inside `<Card>` components.
+
 ## [0.1.1] - 2026-12-23
 
 ### Added
@@ -29,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Icons, colors & TTY degradation** (`src/render/`): `--icons auto|nerd|emoji|ascii|none`, `--color auto|always|never`, `NO_COLOR`, `CLICOLOR_FORCE`, `unicode-width` column alignment, and automatic plain degradation when piped.
 - **Versioned XDG cache with offline fallback** (`src/cache.rs`): `CacheLookup::{Fresh, Stale, Miss}` across `prayer` (24h TTL, 7d eviction), `geo` (30d TTL), and `ip` (30m TTL), atomic writes, and automatic stale fallback on transient network/API failures (`--no-cache` enforces live fetch).
 
-[unreleased]: https://github.com/aissasell/pray/compare/v0.1.1...HEAD
-[0.1.1]: https://github.com/aissasell/pray/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/aissasell/pray/releases/tag/v0.1.0
+[unreleased]: https://github.com/aissasell/pray/compare/0.1.2...HEAD
+[0.1.2]: https://github.com/aissasell/pray/compare/0.1.1...0.1.2
+[0.1.1]: https://github.com/aissasell/pray/compare/0.1.0...0.1.1
+[0.1.0]: https://github.com/aissasell/pray/releases/tag/0.1.0
