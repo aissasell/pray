@@ -21,9 +21,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
           GH_REPO: ${{ github.repository }}
 >>>>>>> dev
+=======
+          GH_REPO: ${{ github.repository }}
+=======
+>>>>>>> b1d9e1a83613ed3de8df1500f414c4166a19d135
+>>>>>>> release/0.1.3
         run: |
           set -euo pipefail
 

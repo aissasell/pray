@@ -15,6 +15,7 @@ A fast, lightweight Rust CLI tool that fetches daily Islamic prayer times from [
   3. Forced IP auto-detection (`--auto`)
   4. Saved default in `~/.config/pray/config.toml`
   5. Automatic IP geolocation fallback
+
 - **Colors & Nerd Font icons with graceful fallbacks** — `--icons auto|nerd|emoji|ascii|none`, `--color auto|always|never`, full `NO_COLOR` / `CLICOLOR_FORCE` support, and automatic plain degradation when piped.
 - **Date navigation** — view `--tomorrow` or any `--date YYYY-MM-DD`.
 - **Fast & lightweight** — synchronous Rust binary (`ureq` + `rustls`, no Tokio runtime) with local XDG disk caching (`prayer` 24h, `geo` 30d, `ip` 30m) and automatic offline stale-cache fallback.

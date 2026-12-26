@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::domain::location::{Coordinates, Location, LocationSource};
+use crate::domain::location::{format_location_label, Coordinates, Location, LocationSource};
 use crate::error::PrayError;
 use crate::http::HttpClient;
 
@@ -74,8 +74,14 @@ impl<H: HttpClient> Geocoder for OpenMeteoGeocoder<'_, H> {
         let coords = Coordinates::new(best.latitude, best.longitude)
             .map_err(|err| PrayError::Location(err.to_string()))?;
 
-        let label =
-            format_location_label(&best.name, best.admin1.as_deref(), best.country.as_deref());
+        let label = format_location_label(
+            Some(&best.name),
+            best.admin1.as_deref(),
+            best.country.as_deref(),
+            best.country_code.as_deref(),
+            true,
+            &coords.label(),
+        );
 
         Ok(Location {
             coords,
@@ -114,17 +120,6 @@ fn country_matches(requested: &str, name: Option<&str>, code: Option<&str>) -> b
     false
 }
 
-fn format_location_label(city: &str, admin1: Option<&str>, country: Option<&str>) -> String {
-    let mut parts = vec![city];
-    if let Some(region) = admin1.filter(|r| !r.is_empty() && !r.eq_ignore_ascii_case(city)) {
-        parts.push(region);
-    }
-    if let Some(country_name) = country.filter(|c| !c.is_empty()) {
-        parts.push(country_name);
-    }
-    parts.join(", ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +145,20 @@ mod tests {
         assert_eq!(loc.label, "London, England, United Kingdom");
         assert_eq!(loc.timezone.as_deref(), Some("Europe/London"));
         assert!((loc.coords.lat() - 51.5074).abs() < 1e-4);
+    }
+
+    #[test]
+    fn omits_united_states_and_displays_state() {
+        let json = r#"{
+            "results": [
+                {"name":"Austin","latitude":30.2672,"longitude":-97.7431,"country_code":"US","country":"United States","admin1":"Texas","timezone":"America/Chicago","population":979882}
+            ]
+        }"#;
+        let http = StubHttp(json.to_string());
+        let geocoder = OpenMeteoGeocoder::new(&http);
+        let loc = geocoder.geocode("Austin", "USA").expect("should match US");
+        assert_eq!(loc.label, "Austin, Texas");
+        assert_eq!(loc.timezone.as_deref(), Some("America/Chicago"));
     }
 
     #[test]
