@@ -1,6 +1,6 @@
 [package]
 name = "pray"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 description = "Fast Rust CLI for Islamic prayer times via IslamicAPI"
 license = "MIT"

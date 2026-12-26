@@ -77,7 +77,7 @@ pray --auto
 
 ### Geocoding Disambiguation
 
-When querying `--city` and `--country`, `pray` queries [Open-Meteo Geocoding](https://geocoding-api.open-meteo.com/v1/search), filters results matching the requested country name or ISO-3166-1 alpha-2 code (normalizing common shorthand like `UK` → `GB` and `USA` → `US`), and picks the highest-population match. The resolved region and country appear in the header (e.g., `London, England, United Kingdom`) so you can confirm the match.
+When querying `--city` and `--country`, `pray` queries [Open-Meteo Geocoding](https://geocoding-api.open-meteo.com/v1/search), filters results matching the requested country name or ISO-3166-1 alpha-2 code (normalizing common shorthand like `UK` → `GB` and `USA` → `US`), and picks the highest-population match. The resolved region and country appear in the header (e.g., `London, England, United Kingdom`) so you can confirm the match. For locations in the United States (both IP auto-detection and geocoding), `United States` is omitted and the state is displayed instead (e.g., `Gadsden, Alabama`, `Austin, Texas`).
 
 ### Privacy Note
 
