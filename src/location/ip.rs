@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::domain::location::{Coordinates, Location, LocationSource};
+use crate::domain::location::{format_location_label, Coordinates, Location, LocationSource};
 use crate::error::PrayError;
 use crate::http::HttpClient;
 
@@ -32,7 +32,9 @@ struct IpWhoIsResponse {
     latitude: Option<f64>,
     longitude: Option<f64>,
     city: Option<String>,
+    region: Option<String>,
     country: Option<String>,
+    country_code: Option<String>,
     timezone: Option<IpWhoIsTimezone>,
 }
 
@@ -70,15 +72,14 @@ impl<H: HttpClient> IpLocator for IpWhoIsLocator<'_, H> {
         let coords =
             Coordinates::new(lat, lon).map_err(|err| PrayError::Location(err.to_string()))?;
 
-        let label = match (
-            response.city.as_deref().filter(|s| !s.is_empty()),
-            response.country.as_deref().filter(|s| !s.is_empty()),
-        ) {
-            (Some(c), Some(co)) => format!("{c}, {co}"),
-            (Some(c), None) => c.to_string(),
-            (None, Some(co)) => co.to_string(),
-            (None, None) => coords.label(),
-        };
+        let label = format_location_label(
+            response.city.as_deref(),
+            response.region.as_deref(),
+            response.country.as_deref(),
+            response.country_code.as_deref(),
+            false,
+            &coords.label(),
+        );
 
         Ok(Location {
             coords,
@@ -107,15 +108,49 @@ mod tests {
             "latitude": 33.9652,
             "longitude": -86.0322,
             "city": "Gadsden",
+            "region": "Alabama",
             "country": "United States",
+            "country_code": "US",
             "timezone": { "id": "America/Chicago" }
         }"#;
         let http = StubHttp(json.to_string());
         let locator = IpWhoIsLocator::new(&http);
         let loc = locator.detect().expect("valid ip location");
-        assert_eq!(loc.label, "Gadsden, United States");
+        assert_eq!(loc.label, "Gadsden, Alabama");
         assert_eq!(loc.timezone.as_deref(), Some("America/Chicago"));
         assert_eq!(loc.source, LocationSource::IpAuto);
+    }
+
+    #[test]
+    fn parses_non_us_and_us_without_region() {
+        let uk_json = r#"{
+            "success": true,
+            "latitude": 51.5074,
+            "longitude": -0.1278,
+            "city": "London",
+            "region": "England",
+            "country": "United Kingdom",
+            "country_code": "GB",
+            "timezone": { "id": "Europe/London" }
+        }"#;
+        let http = StubHttp(uk_json.to_string());
+        let locator = IpWhoIsLocator::new(&http);
+        let loc = locator.detect().expect("valid uk location");
+        assert_eq!(loc.label, "London, United Kingdom");
+
+        let us_no_region = r#"{
+            "success": true,
+            "latitude": 33.9652,
+            "longitude": -86.0322,
+            "city": "Gadsden",
+            "country": "United States",
+            "country_code": "US",
+            "timezone": { "id": "America/Chicago" }
+        }"#;
+        let http2 = StubHttp(us_no_region.to_string());
+        let locator2 = IpWhoIsLocator::new(&http2);
+        let loc2 = locator2.detect().expect("valid us location");
+        assert_eq!(loc2.label, "Gadsden");
     }
 
     #[test]
