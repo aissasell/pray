@@ -7,6 +7,16 @@ All notable changes to `pray` are documented on this page.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [0.1.3] — 2026-12-26
+
+### Changed
+
+- **US location display (`src/domain/location.rs`, `src/location/ip.rs`, `src/location/geocoder.rs`)**: Locations in the United States now omit `United States` and display the state instead (e.g., `Gadsden, Alabama`, `Austin, Texas`) across both IP auto-detection and city/country geocoding.
+
+### Added
+
+- **CI release auto-retry (`.github/workflows/retry-release.yml`)**: Added a scheduled `ubuntu-latest` workflow (every 30 minutes + manual dispatch) that automatically retries failed `Release` workflow runs within 72 hours (handling transient GitHub hosted macOS arm64 runner capacity timeouts).
+
 ## [0.1.2] — 2026-12-23
 
 ### Added

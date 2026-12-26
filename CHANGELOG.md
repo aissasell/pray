@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-26
+
+### Changed
+
+- **US location display** (`src/domain/location.rs`, `src/location/ip.rs`, `src/location/geocoder.rs`): Locations in the United States now omit `United States` and display the state instead (e.g., `Gadsden, Alabama`, `Austin, Texas`) across both IP auto-detection and city/country geocoding.
+
+### Added
+
+- **CI release auto-retry** (`.github/workflows/retry-release.yml`): Added a scheduled `ubuntu-latest` workflow (every 30 minutes + manual dispatch) that automatically retries failed `Release` workflow runs within 72 hours (handling transient GitHub hosted macOS arm64 runner capacity timeouts).
+
 ## [0.1.2] - 2026-12-23
 
 ### Added
@@ -42,7 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Icons, colors & TTY degradation** (`src/render/`): `--icons auto|nerd|emoji|ascii|none`, `--color auto|always|never`, `NO_COLOR`, `CLICOLOR_FORCE`, `unicode-width` column alignment, and automatic plain degradation when piped.
 - **Versioned XDG cache with offline fallback** (`src/cache.rs`): `CacheLookup::{Fresh, Stale, Miss}` across `prayer` (24h TTL, 7d eviction), `geo` (30d TTL), and `ip` (30m TTL), atomic writes, and automatic stale fallback on transient network/API failures (`--no-cache` enforces live fetch).
 
-[unreleased]: https://github.com/aissasell/pray/compare/0.1.2...HEAD
+[unreleased]: https://github.com/aissasell/pray/compare/0.1.3...HEAD
+[0.1.3]: https://github.com/aissasell/pray/compare/0.1.2...0.1.3
 [0.1.2]: https://github.com/aissasell/pray/compare/0.1.1...0.1.2
 [0.1.1]: https://github.com/aissasell/pray/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/aissasell/pray/releases/tag/0.1.0
