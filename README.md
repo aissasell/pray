@@ -2,7 +2,7 @@
 
 A fast, lightweight Rust CLI tool that fetches daily Islamic prayer times from [IslamicAPI](https://islamicapi.com) (`https://islamicapi.com/api/v1`) and prints them cleanly in your terminal with optional colors and Nerd Font icons.
 
-> **Documentation:** [aissasell.github.io/pray](https://aissasell.github.io/pray/) · [spec.md](spec.md) · [architecture.md](architecture.md) · [CHANGELOG.md](CHANGELOG.md)
+> **Documentation:** [aissasell.github.io/pray](https://aissasell.github.io/pray/) · [CHANGELOG.md](CHANGELOG.md)
 
 ## Features
 
@@ -221,13 +221,13 @@ pray cache clear
 
 ### Exit Codes
 
-| Code | Meaning |
-|---|---|
-| `0` | Success |
-| `1` | Runtime, network, API (`429`/`5xx`), or parse error |
-| `2` | CLI usage or validation error |
-| `3` | Authentication (`401`/`403`, missing key) or config error |
-| `4` | Location resolution error (geocoding / IP lookup failed) |
+| Code | Meaning                                                   |
+| ---- | --------------------------------------------------------- |
+| `0`  | Success                                                   |
+| `1`  | Runtime, network, API (`429`/`5xx`), or parse error       |
+| `2`  | CLI usage or validation error                             |
+| `3`  | Authentication (`401`/`403`, missing key) or config error |
+| `4`  | Location resolution error (geocoding / IP lookup failed)  |
 
 ## Shell Prompt Integration
 
@@ -246,7 +246,7 @@ style = "bold cyan"
 format = "[$output]($style) "
 ```
 
-*(Prefer a fixed icon? Pass `--icons none` and let Starship draw `symbol = "󰖔 "`.)*
+_(Prefer a fixed icon? Pass `--icons none` and let Starship draw `symbol = "󰖔 "`.)_
 
 For tmux and Waybar snippets, see the [Shell Prompt & Status Bars guide](https://aissasell.github.io/pray/guides/prompt-integration/).
 
