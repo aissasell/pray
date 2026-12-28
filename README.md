@@ -257,22 +257,6 @@ For tmux and Waybar snippets, see the [Shell Prompt & Status Bars guide](https:/
 - When no fixed location is provided via CLI flags or `config.toml` (or when `--auto` is passed), `pray` makes an HTTPS request to `https://ipwho.is/` to detect your approximate location from your IP address (cached for 30 minutes).
 - To avoid any IP-geolocation request, set explicit coordinates in `config.toml` or pass `--lat`/`--lon`.
 
-## Documentation & Development
-
-- [aissasell.github.io/pray](https://aissasell.github.io/pray/) — Astro Starlight documentation site (source in `docs/`).
-- [spec.md](spec.md) — complete CLI, configuration, location, API, UX, caching, and exit-code specification.
-- [architecture.md](architecture.md) — module layout, traits, DTO anti-corruption layer, crate plan, ADRs, and testing strategy.
-- [CHANGELOG.md](CHANGELOG.md) — release history.
-
-Standard validation commands:
-
-```bash
-cargo fmt --check
-cargo clippy --all-targets --all-features
-cargo test
-cargo test --doc
-```
-
 ## License
 
 MIT — see [LICENSE](LICENSE).
