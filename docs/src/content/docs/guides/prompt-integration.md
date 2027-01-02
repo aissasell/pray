@@ -1,6 +1,6 @@
 ---
 title: Shell Prompt & Status Bars
-description: Integrate pray --oneline into Starship, tmux, and Waybar with automatic 300 ms timeouts, offline fallback, and silent error handling.
+description: Integrate pray --oneline into Starship, tmux, and Waybar with instant local calculation, 300 ms HTTP timeouts, offline fallback, and silent error handling.
 ---
 
 `pray` includes a single-line output mode via `--oneline` built specifically for shell prompts (such as [Starship](https://starship.rs)) and status bars (`tmux`, Waybar, Polybar).
@@ -18,7 +18,7 @@ pray --oneline --icons ascii   # [A] Asr in 1h 24m
 pray --oneline --icons none    # Asr in 1h 24m
 ```
 
-After `Isha`, `--oneline` automatically wraps around to tomorrow's `Fajr` (for example, `󰖜 Fajr in 7h 12m`).
+After `Isha`, `--oneline` automatically calculates tomorrow's `Fajr` locally and wraps around (for example, `󰖜 Fajr in 7h 12m`).
 
 Because prompts capture `stdout` over a pipe (non-TTY):
 
@@ -27,11 +27,12 @@ Because prompts capture `stdout` over a pipe (non-TTY):
 
 ## Built-in Prompt-Safe Behavior
 
-No extra flags (such as `--timeout` or `--cache-only`) are required. When `--oneline` is active, `pray` automatically:
+No extra flags are required. When `--oneline` is active, `pray`:
 
-1. **Uses root stale-cache fallback** — fresh cache hits finish in `< 30 ms`, and expired cache entries fall back silently when offline or rate-limited without printing any offline footer.
-2. **Tightens HTTP timeout to `300 ms`** — uses a single total request budget (`300 ms`) well inside Starship's default `500 ms` `command_timeout` so a slow network never stalls your prompt.
-3. **Stays silent on unrecoverable failures** — on a cold cache miss with no network, missing API key, or unavailable next-day `Fajr`, `pray --oneline` prints nothing to `stdout`, suppresses `stderr` (including Unix config permission warnings), and returns a non-zero exit code so Starship hides the segment cleanly.
+1. **Calculates locally in microseconds** — zero prayer-time API latency; with `location.lat`, `location.lon`, and `location.timezone` configured, zero network calls occur at all.
+2. **Uses stale-cache fallback for IP/geo/timezone** — expired cache entries fall back silently when offline or rate-limited without printing any offline footer.
+3. **Tightens HTTP timeout to `300 ms`** — any cold `ipwho.is` or Open-Meteo lookup uses a single `300 ms` total timeout well inside Starship's default `500 ms` `command_timeout`.
+4. **Stays silent on unrecoverable failures** — prints nothing to `stdout`, suppresses `stderr` (including timezone fallback warnings), and returns a non-zero exit code so Starship hides the segment cleanly.
 
 :::note
 CLI flag syntax errors (such as `pray --oneline --all`) still print to `stderr` with exit code `2` so misconfigurations remain easy to debug.

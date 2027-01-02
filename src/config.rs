@@ -3,36 +3,36 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use chrono_tz::Tz;
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::cli::PrayerArgs;
 use crate::domain::location::Coordinates;
-use crate::domain::options::{CalculationMethod, ColorMode, IconMode, JuristicSchool, TimeFormat};
-use crate::error::{PrayError, SecretString};
+use crate::domain::options::{
+    validate_hijri_shift, CalculationMethod, ColorMode, HighLatitudeRule, HijriSource, IconMode,
+    JuristicSchool, PrayerTune, TimeFormat,
+};
+use crate::error::PrayError;
 use crate::location::LocationRequest;
 
 static CONFIG_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// On-disk TOML configuration file structure (`config.toml`).
+///
+/// Intentionally does not reject unknown fields so legacy `[api]` sections from
+/// older versions are silently ignored.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ConfigFile {
-    /// API credentials section.
-    #[serde(default)]
-    pub api: Option<ApiConfig>,
     /// Default location section.
     #[serde(default)]
     pub location: Option<LocationConfig>,
     /// Display and calculation defaults.
     #[serde(default)]
     pub defaults: Option<DefaultsConfig>,
-}
-
-/// `[api]` table in `config.toml`.
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
-pub struct ApiConfig {
-    /// IslamicAPI key.
-    pub key: Option<String>,
+    /// Optional per-prayer minute offsets (`-60..=60`).
+    #[serde(default)]
+    pub tune: Option<TuneConfig>,
 }
 
 /// `[location]` table in `config.toml`.
@@ -48,6 +48,8 @@ pub struct LocationConfig {
     pub city: Option<String>,
     /// Country name or ISO code for geocoding.
     pub country: Option<String>,
+    /// Optional IANA timezone override (e.g., `"America/Chicago"`).
+    pub timezone: Option<String>,
 }
 
 /// `[defaults]` table in `config.toml`.
@@ -57,6 +59,12 @@ pub struct DefaultsConfig {
     pub method: Option<String>,
     /// Juristic school slug (`shafi` / `hanafi`).
     pub school: Option<String>,
+    /// High-latitude rule (`angle-based`, `middle-of-night`, `one-seventh`, `none`).
+    pub high_lat: Option<String>,
+    /// Hijri calendar source (`aladhan` or `local`).
+    pub hijri_source: Option<String>,
+    /// Hijri date shift in days (`-2..=+2`), used when local or offline.
+    pub hijri_shift: Option<i8>,
     /// Time format (`24h` / `12h`).
     pub time_format: Option<String>,
     /// Icon mode (`auto`, `nerd`, `emoji`, `ascii`, `none`).
@@ -65,15 +73,38 @@ pub struct DefaultsConfig {
     pub color: Option<String>,
 }
 
+/// `[tune]` table in `config.toml` storing optional per-prayer minute offsets (`-60..=60`).
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct TuneConfig {
+    /// Offset in minutes for Fajr.
+    pub fajr: Option<i16>,
+    /// Offset in minutes for Sunrise.
+    pub sunrise: Option<i16>,
+    /// Offset in minutes for Dhuhr.
+    pub dhuhr: Option<i16>,
+    /// Offset in minutes for Asr.
+    pub asr: Option<i16>,
+    /// Offset in minutes for Maghrib.
+    pub maghrib: Option<i16>,
+    /// Offset in minutes for Isha.
+    pub isha: Option<i16>,
+}
+
 /// Environment variable overrides layered above `config.toml` and below CLI flags.
 #[derive(Debug, Default, Clone)]
 pub struct EnvConfig {
-    /// `ISLAMICAPI_KEY`
-    pub api_key: Option<String>,
+    /// `PRAY_TZ`
+    pub tz: Option<String>,
     /// `PRAY_METHOD`
     pub method: Option<String>,
     /// `PRAY_SCHOOL`
     pub school: Option<String>,
+    /// `PRAY_HIGH_LAT`
+    pub high_lat: Option<String>,
+    /// `PRAY_HIJRI_SOURCE`
+    pub hijri_source: Option<String>,
+    /// `PRAY_HIJRI_SHIFT`
+    pub hijri_shift: Option<String>,
     /// `PRAY_TIME_FORMAT`
     pub time_format: Option<String>,
     /// `PRAY_ICONS`
@@ -89,9 +120,12 @@ impl EnvConfig {
     pub fn from_env() -> Self {
         let non_empty = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
         Self {
-            api_key: non_empty("ISLAMICAPI_KEY"),
+            tz: non_empty("PRAY_TZ"),
             method: non_empty("PRAY_METHOD"),
             school: non_empty("PRAY_SCHOOL"),
+            high_lat: non_empty("PRAY_HIGH_LAT"),
+            hijri_source: non_empty("PRAY_HIJRI_SOURCE"),
+            hijri_shift: non_empty("PRAY_HIJRI_SHIFT"),
             time_format: non_empty("PRAY_TIME_FORMAT"),
             icons: non_empty("PRAY_ICONS"),
             no_color: non_empty("NO_COLOR"),
@@ -127,12 +161,12 @@ impl fmt::Display for ConfigSource {
 /// Fully merged and validated configuration ready for execution.
 #[derive(Debug, Clone)]
 pub struct ResolvedConfig {
-    /// API key if configured.
-    pub api_key: Option<SecretString>,
-    /// Where `api_key` came from.
-    pub api_key_source: ConfigSource,
     /// Location resolution input derived from CLI/config.
     pub location: LocationRequest,
+    /// Explicit timezone override from CLI, env, or `config.toml`.
+    pub timezone: Option<Tz>,
+    /// Where `timezone` came from.
+    pub timezone_source: ConfigSource,
     /// Calculation method.
     pub method: CalculationMethod,
     /// Where `method` came from.
@@ -141,6 +175,20 @@ pub struct ResolvedConfig {
     pub school: JuristicSchool,
     /// Where `school` came from.
     pub school_source: ConfigSource,
+    /// High-latitude adjustment rule.
+    pub high_lat: HighLatitudeRule,
+    /// Where `high_lat` came from.
+    pub high_lat_source: ConfigSource,
+    /// Hijri calendar source (`aladhan` or `local`).
+    pub hijri_source: HijriSource,
+    /// Where `hijri_source` came from.
+    pub hijri_source_source: ConfigSource,
+    /// Hijri date day shift (`-2..=+2`).
+    pub hijri_shift: i8,
+    /// Where `hijri_shift` came from.
+    pub hijri_shift_source: ConfigSource,
+    /// Per-prayer minute offsets from `[tune]`.
+    pub tune: PrayerTune,
     /// Clock format.
     pub time_format: TimeFormat,
     /// Where `time_format` came from.
@@ -167,39 +215,16 @@ pub fn default_config_path() -> Result<PathBuf, PrayError> {
 }
 
 /// Loads `config.toml` from `path`, returning [`ConfigFile::default`] if absent.
-///
-/// On Unix, returns an optional warning message if the file is readable by group or others.
-pub fn load_config_file(path: &Path) -> Result<(ConfigFile, Option<String>), PrayError> {
+pub fn load_config_file(path: &Path) -> Result<ConfigFile, PrayError> {
     if !path.exists() {
-        return Ok((ConfigFile::default(), None));
+        return Ok(ConfigFile::default());
     }
 
-    let warning = check_unix_permissions(path);
     let raw = fs::read_to_string(path)
         .map_err(|err| PrayError::Config(format!("failed to read `{}`: {err}", path.display())))?;
     let parsed: ConfigFile = toml::from_str(&raw)
         .map_err(|err| PrayError::Config(format!("invalid TOML in `{}`: {err}", path.display())))?;
-    Ok((parsed, warning))
-}
-
-#[cfg(unix)]
-fn check_unix_permissions(path: &Path) -> Option<String> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = fs::metadata(path).ok()?.permissions().mode();
-    if mode & 0o077 != 0 {
-        Some(format!(
-            "warning: `{}` is accessible by group or others; run `chmod 600 {}`",
-            path.display(),
-            path.display()
-        ))
-    } else {
-        None
-    }
-}
-
-#[cfg(not(unix))]
-fn check_unix_permissions(_path: &Path) -> Option<String> {
-    None
+    Ok(parsed)
 }
 
 /// Atomically writes `config` to `path`, enforcing `0600` permissions on Unix.
@@ -248,25 +273,26 @@ pub fn merge_configs(
     env: &EnvConfig,
     file: &ConfigFile,
 ) -> Result<ResolvedConfig, PrayError> {
-    let file_api_key = file
-        .api
-        .as_ref()
-        .and_then(|a| a.key.as_deref())
-        .map(str::trim)
-        .filter(|v| !v.is_empty());
-
-    let (api_key, api_key_source) =
-        if let Some(k) = cli.api_key.as_deref().filter(|v| !v.is_empty()) {
-            (Some(SecretString::new(k)), ConfigSource::Cli)
-        } else if let Some(k) = env.api_key.as_deref().filter(|v| !v.is_empty()) {
-            (Some(SecretString::new(k)), ConfigSource::Env)
-        } else if let Some(k) = file_api_key {
-            (Some(SecretString::new(k)), ConfigSource::File)
-        } else {
-            (None, ConfigSource::Default)
-        };
-
     let defaults = file.defaults.as_ref();
+
+    let (timezone, timezone_source) = if let Some(tz) = cli.validate_tz()? {
+        (Some(tz), ConfigSource::Cli)
+    } else if let Some(raw) = env.tz.as_deref() {
+        (Some(parse_tz(raw.trim())?), ConfigSource::Env)
+    } else if let Some(raw) = file
+        .location
+        .as_ref()
+        .and_then(|l| l.timezone.as_deref())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        (
+            Some(parse_tz(raw).map_err(|e| PrayError::Config(e.to_string()))?),
+            ConfigSource::File,
+        )
+    } else {
+        (None, ConfigSource::Default)
+    };
 
     let (method, method_source) = if let Some(m) = cli.parse_method()? {
         (m, ConfigSource::Cli)
@@ -295,6 +321,54 @@ pub fn merge_configs(
     } else {
         (JuristicSchool::default(), ConfigSource::Default)
     };
+
+    let (high_lat, high_lat_source) = if let Some(rule) = cli.high_lat {
+        (rule, ConfigSource::Cli)
+    } else if let Some(raw) = env.high_lat.as_deref() {
+        (raw.parse()?, ConfigSource::Env)
+    } else if let Some(raw) = defaults.and_then(|d| d.high_lat.as_deref()) {
+        (
+            raw.parse::<HighLatitudeRule>()
+                .map_err(|e| PrayError::Config(e.to_string()))?,
+            ConfigSource::File,
+        )
+    } else {
+        (HighLatitudeRule::default(), ConfigSource::Default)
+    };
+
+    let (hijri_source, hijri_source_source) = if let Some(src) = cli.hijri_source {
+        (src, ConfigSource::Cli)
+    } else if let Some(raw) = env.hijri_source.as_deref() {
+        (raw.parse()?, ConfigSource::Env)
+    } else if let Some(raw) = defaults.and_then(|d| d.hijri_source.as_deref()) {
+        (
+            raw.parse::<HijriSource>()
+                .map_err(|e| PrayError::Config(e.to_string()))?,
+            ConfigSource::File,
+        )
+    } else {
+        (HijriSource::default(), ConfigSource::Default)
+    };
+
+    let (hijri_shift, hijri_shift_source) = if let Some(days) = cli.validate_hijri_shift()? {
+        (days, ConfigSource::Cli)
+    } else if let Some(raw) = env.hijri_shift.as_deref() {
+        let parsed: i8 = raw.trim().parse().map_err(|_| {
+            PrayError::Validation(format!(
+                "invalid PRAY_HIJRI_SHIFT `{raw}`; expected integer in -2..=+2"
+            ))
+        })?;
+        (validate_hijri_shift(parsed)?, ConfigSource::Env)
+    } else if let Some(days) = defaults.and_then(|d| d.hijri_shift) {
+        (
+            validate_hijri_shift(days).map_err(|e| PrayError::Config(e.to_string()))?,
+            ConfigSource::File,
+        )
+    } else {
+        (0, ConfigSource::Default)
+    };
+
+    let tune = resolve_tune(file.tune.as_ref())?;
 
     let (time_format, time_format_source) = if cli.h12 {
         (TimeFormat::H12, ConfigSource::Cli)
@@ -341,19 +415,54 @@ pub fn merge_configs(
     let location = resolve_location_request(cli, file.location.as_ref())?;
 
     Ok(ResolvedConfig {
-        api_key,
-        api_key_source,
         location,
+        timezone,
+        timezone_source,
         method,
         method_source,
         school,
         school_source,
+        high_lat,
+        high_lat_source,
+        hijri_source,
+        hijri_source_source,
+        hijri_shift,
+        hijri_shift_source,
+        tune,
         time_format,
         time_format_source,
         icons,
         icons_source,
         color,
         color_source,
+    })
+}
+
+fn parse_tz(raw: &str) -> Result<Tz, PrayError> {
+    raw.parse::<Tz>().map_err(|_| {
+        PrayError::Validation(format!(
+            "invalid timezone `{raw}`; expected an IANA identifier (e.g., America/Chicago, Europe/London)"
+        ))
+    })
+}
+
+fn resolve_tune(tune: Option<&TuneConfig>) -> Result<PrayerTune, PrayError> {
+    let Some(t) = tune else {
+        return Ok(PrayerTune::default());
+    };
+    let check = |val: Option<i16>| -> Result<i16, PrayError> {
+        match val {
+            Some(v) => PrayerTune::validate_offset(v).map_err(|e| PrayError::Config(e.to_string())),
+            None => Ok(0),
+        }
+    };
+    Ok(PrayerTune {
+        fajr: check(t.fajr)?,
+        sunrise: check(t.sunrise)?,
+        dhuhr: check(t.dhuhr)?,
+        asr: check(t.asr)?,
+        maghrib: check(t.maghrib)?,
+        isha: check(t.isha)?,
     })
 }
 
@@ -422,12 +531,6 @@ fn resolve_location_request(
 pub fn set_config_key(config: &mut ConfigFile, key: &str, value: &str) -> Result<(), PrayError> {
     let trimmed = value.trim();
     match key {
-        "api.key" => {
-            if trimmed.is_empty() {
-                return Err(PrayError::Validation("`api.key` cannot be empty".into()));
-            }
-            config.api.get_or_insert_with(Default::default).key = Some(trimmed.to_string());
-        }
         "location.lat" => {
             let lat: f64 = trimmed.parse().map_err(|_| {
                 PrayError::Validation(format!("invalid latitude `{trimmed}` (expected number)"))
@@ -470,14 +573,47 @@ pub fn set_config_key(config: &mut ConfigFile, key: &str, value: &str) -> Result
             config.location.get_or_insert_with(Default::default).country =
                 Some(trimmed.to_string());
         }
+        "location.timezone" => {
+            let tz = parse_tz(trimmed)?;
+            config
+                .location
+                .get_or_insert_with(Default::default)
+                .timezone = Some(tz.name().to_string());
+        }
         "defaults.method" => {
             let method: CalculationMethod = trimmed.parse()?;
-            config.defaults.get_or_insert_with(Default::default).method = Some(method.slug());
+            config.defaults.get_or_insert_with(Default::default).method =
+                Some(method.slug().to_string());
         }
         "defaults.school" => {
             let school: JuristicSchool = trimmed.parse()?;
             config.defaults.get_or_insert_with(Default::default).school =
                 Some(school.slug().to_string());
+        }
+        "defaults.high_lat" => {
+            let rule: HighLatitudeRule = trimmed.parse()?;
+            config
+                .defaults
+                .get_or_insert_with(Default::default)
+                .high_lat = Some(rule.slug().to_string());
+        }
+        "defaults.hijri_source" => {
+            let src: HijriSource = trimmed.parse()?;
+            config
+                .defaults
+                .get_or_insert_with(Default::default)
+                .hijri_source = Some(src.slug().to_string());
+        }
+        "defaults.hijri_shift" => {
+            let days: i8 = trimmed.parse().map_err(|_| {
+                PrayError::Validation(format!(
+                    "invalid hijri shift `{trimmed}`; expected integer in -2..=+2"
+                ))
+            })?;
+            config
+                .defaults
+                .get_or_insert_with(Default::default)
+                .hijri_shift = Some(validate_hijri_shift(days)?);
         }
         "defaults.time_format" => {
             let fmt: TimeFormat = trimmed.parse()?;
@@ -496,9 +632,27 @@ pub fn set_config_key(config: &mut ConfigFile, key: &str, value: &str) -> Result
             config.defaults.get_or_insert_with(Default::default).color =
                 Some(mode.slug().to_string());
         }
+        "tune.fajr" | "tune.sunrise" | "tune.dhuhr" | "tune.asr" | "tune.maghrib" | "tune.isha" => {
+            let mins: i16 = trimmed.parse().map_err(|_| {
+                PrayError::Validation(format!(
+                    "invalid tune offset `{trimmed}`; expected integer in -60..=60"
+                ))
+            })?;
+            let valid = PrayerTune::validate_offset(mins)?;
+            let tune = config.tune.get_or_insert_with(Default::default);
+            match key {
+                "tune.fajr" => tune.fajr = Some(valid),
+                "tune.sunrise" => tune.sunrise = Some(valid),
+                "tune.dhuhr" => tune.dhuhr = Some(valid),
+                "tune.asr" => tune.asr = Some(valid),
+                "tune.maghrib" => tune.maghrib = Some(valid),
+                "tune.isha" => tune.isha = Some(valid),
+                _ => {}
+            }
+        }
         _ => {
             return Err(PrayError::Validation(format!(
-                "unknown configuration key `{key}`. Valid keys: api.key, location.{{lat,lon,label,city,country}}, defaults.{{method,school,time_format,icons,color}}"
+                "unknown configuration key `{key}`. Valid keys: location.{{lat,lon,label,city,country,timezone}}, defaults.{{method,school,high_lat,hijri_source,hijri_shift,time_format,icons,color}}, tune.{{fajr,sunrise,dhuhr,asr,maghrib,isha}}"
             )));
         }
     }
@@ -508,11 +662,6 @@ pub fn set_config_key(config: &mut ConfigFile, key: &str, value: &str) -> Result
 /// Removes a dot-notation key from `config`.
 pub fn unset_config_key(config: &mut ConfigFile, key: &str) -> Result<(), PrayError> {
     match key {
-        "api.key" => {
-            if let Some(api) = config.api.as_mut() {
-                api.key = None;
-            }
-        }
         "location.lat" => {
             if let Some(loc) = config.location.as_mut() {
                 loc.lat = None;
@@ -538,6 +687,11 @@ pub fn unset_config_key(config: &mut ConfigFile, key: &str) -> Result<(), PrayEr
                 loc.country = None;
             }
         }
+        "location.timezone" => {
+            if let Some(loc) = config.location.as_mut() {
+                loc.timezone = None;
+            }
+        }
         "defaults.method" => {
             if let Some(def) = config.defaults.as_mut() {
                 def.method = None;
@@ -546,6 +700,21 @@ pub fn unset_config_key(config: &mut ConfigFile, key: &str) -> Result<(), PrayEr
         "defaults.school" => {
             if let Some(def) = config.defaults.as_mut() {
                 def.school = None;
+            }
+        }
+        "defaults.high_lat" => {
+            if let Some(def) = config.defaults.as_mut() {
+                def.high_lat = None;
+            }
+        }
+        "defaults.hijri_source" => {
+            if let Some(def) = config.defaults.as_mut() {
+                def.hijri_source = None;
+            }
+        }
+        "defaults.hijri_shift" => {
+            if let Some(def) = config.defaults.as_mut() {
+                def.hijri_shift = None;
             }
         }
         "defaults.time_format" => {
@@ -563,6 +732,36 @@ pub fn unset_config_key(config: &mut ConfigFile, key: &str) -> Result<(), PrayEr
                 def.color = None;
             }
         }
+        "tune.fajr" => {
+            if let Some(t) = config.tune.as_mut() {
+                t.fajr = None;
+            }
+        }
+        "tune.sunrise" => {
+            if let Some(t) = config.tune.as_mut() {
+                t.sunrise = None;
+            }
+        }
+        "tune.dhuhr" => {
+            if let Some(t) = config.tune.as_mut() {
+                t.dhuhr = None;
+            }
+        }
+        "tune.asr" => {
+            if let Some(t) = config.tune.as_mut() {
+                t.asr = None;
+            }
+        }
+        "tune.maghrib" => {
+            if let Some(t) = config.tune.as_mut() {
+                t.maghrib = None;
+            }
+        }
+        "tune.isha" => {
+            if let Some(t) = config.tune.as_mut() {
+                t.isha = None;
+            }
+        }
         _ => {
             return Err(PrayError::Validation(format!(
                 "unknown configuration key `{key}`"
@@ -573,20 +772,10 @@ pub fn unset_config_key(config: &mut ConfigFile, key: &str) -> Result<(), PrayEr
 }
 
 /// Formats effective merged configuration for `pray config show`.
-pub fn format_resolved_config(cfg: &ResolvedConfig, reveal_key: bool) -> String {
+pub fn format_resolved_config(cfg: &ResolvedConfig) -> String {
     let mut out = String::new();
-    out.push_str("[api]\n");
-    let key_display = match &cfg.api_key {
-        Some(secret) if reveal_key => secret.expose().to_string(),
-        Some(secret) => secret.masked(),
-        None => "(unset)".to_string(),
-    };
-    out.push_str(&format!(
-        "  key         = {key_display}  ({})\n",
-        cfg.api_key_source
-    ));
 
-    out.push_str("\n[location]\n");
+    out.push_str("[location]\n");
     match &cfg.location {
         LocationRequest::CliCoords(c) => {
             out.push_str(&format!("  coords      = {}  (cli)\n", c.label()));
@@ -611,6 +800,13 @@ pub fn format_resolved_config(cfg: &ResolvedConfig, reveal_key: bool) -> String 
             out.push_str("  mode        = auto-detect IP  (default)\n");
         }
     }
+    if let Some(tz) = cfg.timezone {
+        out.push_str(&format!(
+            "  timezone    = {}  ({})\n",
+            tz.name(),
+            cfg.timezone_source
+        ));
+    }
 
     out.push_str("\n[defaults]\n");
     out.push_str(&format!(
@@ -622,6 +818,20 @@ pub fn format_resolved_config(cfg: &ResolvedConfig, reveal_key: bool) -> String 
         "  school      = {}  ({})\n",
         cfg.school.slug(),
         cfg.school_source
+    ));
+    out.push_str(&format!(
+        "  high_lat     = {}  ({})\n",
+        cfg.high_lat.slug(),
+        cfg.high_lat_source
+    ));
+    out.push_str(&format!(
+        "  hijri_source = {}  ({})\n",
+        cfg.hijri_source.slug(),
+        cfg.hijri_source_source
+    ));
+    out.push_str(&format!(
+        "  hijri_shift  = {}  ({})\n",
+        cfg.hijri_shift, cfg.hijri_shift_source
     ));
     out.push_str(&format!(
         "  time_format = {}  ({})\n",
@@ -638,6 +848,23 @@ pub fn format_resolved_config(cfg: &ResolvedConfig, reveal_key: bool) -> String 
         cfg.color.slug(),
         cfg.color_source
     ));
+
+    if !cfg.tune.is_zero() {
+        out.push_str("\n[tune]\n");
+        for (name, val) in [
+            ("fajr", cfg.tune.fajr),
+            ("sunrise", cfg.tune.sunrise),
+            ("dhuhr", cfg.tune.dhuhr),
+            ("asr", cfg.tune.asr),
+            ("maghrib", cfg.tune.maghrib),
+            ("isha", cfg.tune.isha),
+        ] {
+            if val != 0 {
+                out.push_str(&format!("  {name:<11} = {val:+}m  (config)\n"));
+            }
+        }
+    }
+
     out
 }
 
@@ -654,15 +881,22 @@ mod tests {
     #[test]
     fn precedence_cli_over_env_over_file_over_default() {
         let mut file = ConfigFile::default();
-        set_config_key(&mut file, "api.key", "filekey1234").expect("set key");
+        set_config_key(&mut file, "location.timezone", "Europe/London").expect("set tz");
         set_config_key(&mut file, "defaults.method", "egypt").expect("set method");
         set_config_key(&mut file, "defaults.school", "hanafi").expect("set school");
+        set_config_key(&mut file, "defaults.high_lat", "one-seventh").expect("set high_lat");
+        set_config_key(&mut file, "defaults.hijri_source", "local").expect("set hijri_source");
+        set_config_key(&mut file, "defaults.hijri_shift", "-1").expect("set hijri_shift");
         set_config_key(&mut file, "defaults.time_format", "12h").expect("set fmt");
+        set_config_key(&mut file, "tune.fajr", "-3").expect("set tune");
 
         let env = EnvConfig {
-            api_key: Some("envkey5678".into()),
+            tz: Some("America/Chicago".into()),
             method: Some("isna".into()),
             school: None,
+            high_lat: None,
+            hijri_source: None,
+            hijri_shift: Some("1".into()),
             time_format: None,
             icons: Some("emoji".into()),
             no_color: None,
@@ -672,21 +906,41 @@ mod tests {
         let cli = parse_args(&["pray", "--method", "makkah"]);
         let resolved = merge_configs(&cli, &env, &file).expect("merge");
 
-        assert_eq!(
-            resolved.api_key.as_ref().map(SecretString::expose),
-            Some("envkey5678")
-        );
-        assert_eq!(resolved.api_key_source, ConfigSource::Env);
+        assert_eq!(resolved.timezone, Some(chrono_tz::America::Chicago));
+        assert_eq!(resolved.timezone_source, ConfigSource::Env);
         assert_eq!(resolved.method, CalculationMethod::Makkah);
         assert_eq!(resolved.method_source, ConfigSource::Cli);
         assert_eq!(resolved.school, JuristicSchool::Hanafi);
         assert_eq!(resolved.school_source, ConfigSource::File);
+        assert_eq!(resolved.high_lat, HighLatitudeRule::OneSeventh);
+        assert_eq!(resolved.high_lat_source, ConfigSource::File);
+        assert_eq!(resolved.hijri_source, HijriSource::Local);
+        assert_eq!(resolved.hijri_source_source, ConfigSource::File);
+        assert_eq!(resolved.hijri_shift, 1);
+        assert_eq!(resolved.hijri_shift_source, ConfigSource::Env);
+        assert_eq!(resolved.tune.fajr, -3);
         assert_eq!(resolved.time_format, TimeFormat::H12);
         assert_eq!(resolved.time_format_source, ConfigSource::File);
         assert_eq!(resolved.icons, IconMode::Emoji);
         assert_eq!(resolved.icons_source, ConfigSource::Env);
         assert_eq!(resolved.color, ColorMode::Auto);
         assert_eq!(resolved.color_source, ConfigSource::Default);
+    }
+
+    #[test]
+    fn legacy_api_section_in_config_toml_is_ignored() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        fs::write(
+            &path,
+            "[api]\nkey = \"legacy_old_key\"\n\n[defaults]\nmethod = \"isna\"\n",
+        )
+        .expect("write");
+
+        let cfg = load_config_file(&path).expect("should load without error");
+        let cli = parse_args(&["pray"]);
+        let resolved = merge_configs(&cli, &EnvConfig::default(), &cfg).expect("merge");
+        assert_eq!(resolved.method, CalculationMethod::Isna);
     }
 
     #[test]
@@ -699,25 +953,20 @@ mod tests {
     }
 
     #[test]
-    fn unknown_key_returns_validation_error() {
+    fn unknown_key_and_out_of_range_tune_return_validation_error() {
         let mut file = ConfigFile::default();
-        let err = set_config_key(&mut file, "defaults.bogus", "x").expect_err("should fail");
-        assert!(matches!(err, PrayError::Validation(_)));
-    }
-
-    #[test]
-    fn config_show_masks_key_unless_revealed() {
-        let mut file = ConfigFile::default();
-        set_config_key(&mut file, "api.key", "supersecret9999").expect("set key");
-        let cli = parse_args(&["pray"]);
-        let resolved = merge_configs(&cli, &EnvConfig::default(), &file).expect("merge");
-
-        let masked = format_resolved_config(&resolved, false);
-        assert!(masked.contains("****9999"));
-        assert!(!masked.contains("supersecret9999"));
-
-        let revealed = format_resolved_config(&resolved, true);
-        assert!(revealed.contains("supersecret9999"));
+        assert!(matches!(
+            set_config_key(&mut file, "defaults.bogus", "x"),
+            Err(PrayError::Validation(_))
+        ));
+        assert!(matches!(
+            set_config_key(&mut file, "tune.fajr", "99"),
+            Err(PrayError::Validation(_))
+        ));
+        assert!(matches!(
+            set_config_key(&mut file, "defaults.hijri_shift", "3"),
+            Err(PrayError::Validation(_))
+        ));
     }
 
     #[cfg(unix)]
@@ -727,7 +976,7 @@ mod tests {
         let dir = TempDir::new().expect("tempdir");
         let path = dir.path().join("pray/config.toml");
         let mut cfg = ConfigFile::default();
-        set_config_key(&mut cfg, "api.key", "testkey1234").expect("set key");
+        set_config_key(&mut cfg, "defaults.method", "isna").expect("set method");
 
         save_config_file(&path, &cfg).expect("save");
         let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;

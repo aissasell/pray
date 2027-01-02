@@ -2,22 +2,19 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::NaiveDate;
 use directories::ProjectDirs;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::location::Coordinates;
-use crate::domain::options::{CalculationMethod, JuristicSchool};
 use crate::error::PrayError;
 
 /// On-disk cache envelope schema version.
 pub const CACHE_SCHEMA_VERSION: u32 = 1;
 
-/// Time-to-live for cached daily prayer schedules (24 hours).
-pub const PRAYER_TTL_SECS: u64 = 86_400;
+/// Time-to-live for cached coordinate-to-timezone lookups (30 days).
+pub const TZ_TTL_SECS: u64 = 2_592_000;
 
 /// Time-to-live for cached geocoding lookups (30 days).
 pub const GEO_TTL_SECS: u64 = 2_592_000;
@@ -25,8 +22,8 @@ pub const GEO_TTL_SECS: u64 = 2_592_000;
 /// Time-to-live for cached IP geolocation lookups (30 minutes).
 pub const IP_TTL_SECS: u64 = 1_800;
 
-/// Age threshold for opportunistic eviction of stale prayer cache files (7 days).
-pub const PRAYER_EVICT_AGE_SECS: u64 = 604_800;
+/// Time-to-live for cached AlAdhan monthly Hijri calendars (30 days).
+pub const HIJRI_TTL_SECS: u64 = 2_592_000;
 
 /// Fixed relative cache key for current IP geolocation.
 pub const IP_CACHE_KEY: &str = "ip/current.json";
@@ -51,7 +48,7 @@ pub struct CacheStatus {
     pub path: PathBuf,
     /// Total bytes occupied by cached JSON files.
     pub total_bytes: u64,
-    /// Count of cached entries grouped by top-level namespace (`prayer`, `geo`, `ip`).
+    /// Count of cached entries grouped by top-level namespace (`tz`, `geo`, `ip`, `hijri`).
     pub entries_by_namespace: BTreeMap<String, usize>,
 }
 
@@ -94,21 +91,14 @@ pub fn default_cache_dir() -> Result<PathBuf, PrayError> {
     Ok(dirs.cache_dir().to_path_buf())
 }
 
-/// Builds the cache key for a daily prayer schedule, rounding coordinates to 4 decimals.
-pub fn prayer_cache_key(
-    coords: Coordinates,
-    date: NaiveDate,
-    method: CalculationMethod,
-    school: JuristicSchool,
-) -> String {
-    format!(
-        "prayer/{:.4}_{:.4}_{}_{}_{}.json",
-        coords.lat(),
-        coords.lon(),
-        date.format("%Y-%m-%d"),
-        method.slug(),
-        school.slug()
-    )
+/// Builds the cache key for a coordinate-to-timezone lookup, rounding coordinates to 4 decimals.
+pub fn tz_cache_key(coords: Coordinates) -> String {
+    format!("tz/{:.4}_{:.4}.json", coords.lat(), coords.lon())
+}
+
+/// Builds the cache key for a cached AlAdhan monthly Gregorian→Hijri calendar.
+pub fn hijri_cache_key(year: i32, month: u32) -> String {
+    format!("hijri/{year:04}-{month:02}.json")
 }
 
 /// Builds the sanitized cache key for a `(city, country)` geocoding lookup.
@@ -161,37 +151,6 @@ impl FsCacheStore {
 
     fn entry_path(&self, key: &str) -> PathBuf {
         self.root.join(key)
-    }
-
-    fn evict_stale_prayer_entries(&self, now_secs: u64) {
-        let prayer_dir = self.root.join("prayer");
-        let Ok(entries) = fs::read_dir(&prayer_dir) else {
-            return;
-        };
-
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
-            }
-            let fetched_at = fs::read_to_string(&path)
-                .ok()
-                .and_then(|raw| serde_json::from_str::<CacheEnvelope<serde_json::Value>>(&raw).ok())
-                .map(|env| env.fetched_at)
-                .or_else(|| {
-                    fs::metadata(&path)
-                        .ok()
-                        .and_then(|meta| meta.modified().ok())
-                        .and_then(|mtime| mtime.duration_since(UNIX_EPOCH).ok())
-                        .map(|d| d.as_secs())
-                });
-
-            if let Some(ts) = fetched_at {
-                if now_secs.saturating_sub(ts) > PRAYER_EVICT_AGE_SECS {
-                    let _ = fs::remove_file(&path);
-                }
-            }
-        }
     }
 }
 
@@ -248,18 +207,6 @@ impl CacheStore for FsCacheStore {
         if let Err(err) = fs::rename(&temp_path, &path) {
             let _ = fs::remove_file(&temp_path);
             return Err(PrayError::Io(err));
-        }
-
-        if key.starts_with("prayer/") {
-            let evict_now = if now_secs > 0 {
-                now_secs
-            } else {
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0)
-            };
-            self.evict_stale_prayer_entries(evict_now);
         }
 
         Ok(())
@@ -385,25 +332,15 @@ mod tests {
     }
 
     #[test]
-    fn evicts_prayer_entries_older_than_seven_days() {
-        let dir = TempDir::new().expect("tempdir");
-        let store = FsCacheStore::new(dir.path().to_path_buf());
-        let now = 2_000_000u64;
+    fn tz_cache_key_rounds_to_four_decimals() {
+        let coords = Coordinates::new(33.9652245, -86.032211).expect("coords");
+        assert_eq!(tz_cache_key(coords), "tz/33.9652_-86.0322.json");
+    }
 
-        store
-            .put(
-                "prayer/old.json",
-                &"old",
-                PRAYER_TTL_SECS,
-                now - PRAYER_EVICT_AGE_SECS - 10,
-            )
-            .expect("put old");
-        store
-            .put("prayer/new.json", &"new", PRAYER_TTL_SECS, now)
-            .expect("put new");
-
-        assert!(!dir.path().join("prayer/old.json").exists());
-        assert!(dir.path().join("prayer/new.json").exists());
+    #[test]
+    fn hijri_cache_key_zero_pads_month() {
+        assert_eq!(hijri_cache_key(2026, 3), "hijri/2026-03.json");
+        assert_eq!(hijri_cache_key(2026, 12), "hijri/2026-12.json");
     }
 
     #[test]
@@ -411,20 +348,26 @@ mod tests {
         let dir = TempDir::new().expect("tempdir");
         let store = FsCacheStore::new(dir.path().to_path_buf());
 
-        store.put("prayer/a.json", &"a", 100, 100).expect("put");
+        store
+            .put("tz/33.9652_-86.0322.json", &"America/Chicago", 100, 100)
+            .expect("put");
         store
             .put("geo/uk_london.json", &"b", 100, 100)
             .expect("put");
         store.put("ip/current.json", &"c", 100, 100).expect("put");
+        store
+            .put("hijri/2026-12.json", &"d", 100, 100)
+            .expect("put");
 
         let status = store.status().expect("status");
-        assert_eq!(status.entries_by_namespace.get("prayer"), Some(&1));
+        assert_eq!(status.entries_by_namespace.get("tz"), Some(&1));
         assert_eq!(status.entries_by_namespace.get("geo"), Some(&1));
         assert_eq!(status.entries_by_namespace.get("ip"), Some(&1));
+        assert_eq!(status.entries_by_namespace.get("hijri"), Some(&1));
         assert!(status.total_bytes > 0);
 
         let cleared = store.clear().expect("clear");
-        assert_eq!(cleared, 3);
+        assert_eq!(cleared, 4);
         let empty = store.status().expect("status after clear");
         assert!(empty.entries_by_namespace.is_empty());
         assert_eq!(empty.total_bytes, 0);
