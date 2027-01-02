@@ -1,9 +1,9 @@
 ---
 title: pray — Islamic Prayer Times in Your Terminal
-description: A fast, lightweight Rust CLI for daily Islamic prayer times with Nerd Font icons, timezone-aware countdowns, offline stale-cache fallback, and Starship prompt integration.
+description: A fast, offline-first Rust CLI for daily Islamic prayer times with zero API keys, Nerd Font icons, timezone-aware countdowns, and Starship prompt integration.
 template: splash
 hero:
-  tagline: Fast, clean daily Islamic prayer times in your terminal — built in Rust with Nerd Font icons, timezone-aware countdowns, offline resilience, and shell prompt support.
+  tagline: Fast, offline-first daily Islamic prayer times in your terminal — built in Rust with zero API keys, Nerd Font icons, timezone-aware countdowns, and shell prompt support.
   image:
     file: ../../assets/logo.svg
     alt: pray Islamic geometric star and crescent logo
@@ -23,7 +23,7 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 
 ```text
   󰍎 London, United Kingdom
-  󰃭 Sun, 20 Dec 2026  ·  10 Rajab 1448 AH
+  󰃭 Sun, 20 Dec 2026  ·  11 Rajab 1448 AH
   󰒓 MWL  ·  Shafi  ·  Europe/London (GMT)
 
   ──────────────────────────────────────────────
@@ -39,22 +39,22 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 ## Why `pray`?
 
 <CardGrid stagger>
-  <Card title="Daily Times & Live Countdowns" icon="sun">
-    Fetches today's 5 obligatory prayers plus <code>Sunrise</code> from IslamicAPI v1, displays Gregorian and Hijri dates, computes countdowns in the location's IANA timezone, and wraps around to tomorrow's <code>Fajr</code> after <code>Isha</code>.
+  <Card title="Offline-First Calculation" icon="sun">
+    Calculates all 5 obligatory prayers, <code>Sunrise</code>, auxiliary and prohibited times, and Hijri dates locally in pure Rust — <strong>no API key required</strong>. Supports 23 methods, high-latitude rules, Hijri shifts, and minute tuning.
   </Card>
-  <Card title="Smart 5-Step Location Resolution" icon="magnifier">
-    Works out of the box with IP auto-detection, or use explicit coordinates (<code>{'--lat'}</code> / <code>{'--lon'}</code>), city and country (<code>{'--city'}</code> / <code>{'--country'}</code> via Open-Meteo), <code>{'--auto'}</code>, or saved defaults in <code>config.toml</code>.
+  <Card title="Smart Location & Timezone Resolution" icon="magnifier">
+    Works out of the box via <code>ipwho.is</code>, or pass <code>{'--city'}</code> / <code>{'--country'}</code> (Open-Meteo), <code>{'--lat'}</code> / <code>{'--lon'}</code> (with optional <code>{'--tz'}</code> for zero network traffic), <code>{'--auto'}</code>, or saved defaults.
   </Card>
   <Card title="Nerd Font Icons & Graceful Fallbacks" icon="star">
     Uses Material Design Nerd Font glyphs and colors in interactive terminals, with <code>{'--icons nerd|emoji|ascii|none'}</code>, <code>{'--color'}</code>, <code>NO_COLOR</code>, <code>CLICOLOR_FORCE</code>, and clean plain output when piped.
   </Card>
   <Card title="Shell Prompt & Status Bars" icon="rocket">
-    Run <code>{'pray --oneline'}</code> in Starship, tmux, or Waybar. Automatically tightens HTTP refreshes to <code>300 ms</code>, uses cached/stale data offline, and stays silent on unrecoverable cold misses so prompts never stall.
+    Run <code>{'pray --oneline'}</code> in Starship, tmux, or Waybar. Prayer times compute locally in microseconds, stale caches fall back silently offline, and unrecoverable cold misses stay silent so prompts never stall.
   </Card>
-  <Card title="Offline Stale-Cache Resilience" icon="laptop">
-    Synchronous Rust binary (<code>ureq</code> + <code>rustls</code>, no async runtime) with XDG JSON caching (<code>prayer</code> 24h, <code>geo</code> 30d, <code>ip</code> 30m) and automatic fallback to stale cached entries when offline or rate-limited.
+  <Card title="Fast & Self-Contained" icon="laptop">
+    Synchronous Rust binary (<code>ureq</code> + <code>rustls</code>, no async runtime) with XDG JSON caching (<code>tz</code> 30d, <code>geo</code> 30d, <code>ip</code> 30m) and automatic offline stale-cache fallback.
   </Card>
-  <Card title="Secret-Safe Configuration" icon="setting">
-    Interactive <code>pray init</code> wizard writes <code>~/.config/pray/config.toml</code> with <code>0600</code> permissions on Unix. <code>pray config show</code> masks your API key by default and errors always redact <code>api_key</code>.
+  <Card title="Flexible Configuration" icon="setting">
+    Interactive <code>pray init</code> wizard writes <code>~/.config/pray/config.toml</code> with <code>0600</code> permissions on Unix. Legacy <code>[api]</code> sections are silently ignored.
   </Card>
 </CardGrid>

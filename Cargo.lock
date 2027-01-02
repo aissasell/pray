@@ -641,6 +641,7 @@ dependencies = [
  "chrono-tz",
  "clap",
  "directories",
+ "iana-time-zone",
  "owo-colors",
  "predicates",
  "serde",

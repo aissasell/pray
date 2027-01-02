@@ -8,6 +8,7 @@ use pray::cli::Cli;
 use pray::clock::SystemClock;
 use pray::config::{default_config_path, EnvConfig};
 use pray::http::{UreqHttpClient, ONELINE_TIMEOUT};
+use pray::location::timezone::IanaSystemTimezone;
 
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
@@ -51,6 +52,7 @@ fn main() -> ExitCode {
     };
     let cache = FsCacheStore::new(cache_dir);
     let clock = SystemClock;
+    let sys_tz = IanaSystemTimezone;
     let is_tty = io::stdout().is_terminal();
 
     let stdin = io::stdin();
@@ -67,6 +69,7 @@ fn main() -> ExitCode {
         &http,
         &cache,
         &clock,
+        &sys_tz,
         is_tty,
         &mut stdin_lock,
         &mut stdout_lock,

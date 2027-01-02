@@ -1,8 +1,8 @@
 [package]
 name = "pray"
-version = "0.1.3"
+version = "2.0.1"
 edition = "2021"
-description = "Fast Rust CLI for Islamic prayer times via IslamicAPI"
+description = "Fast, offline-first Rust CLI for Islamic prayer times"
 license = "MIT"
 repository = "https://github.com/aissasell/pray"
 
@@ -11,6 +11,7 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 clap = { version = "4", features = ["derive"] }
 directories = "5"
+iana-time-zone = "0.1"
 owo-colors = "4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

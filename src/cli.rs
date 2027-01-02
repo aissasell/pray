@@ -1,16 +1,20 @@
 use chrono::NaiveDate;
+use chrono_tz::Tz;
 use clap::{Args, Parser, Subcommand};
 
 use crate::domain::location::Coordinates;
-use crate::domain::options::{CalculationMethod, ColorMode, IconMode, JuristicSchool};
+use crate::domain::options::{
+    validate_hijri_shift, CalculationMethod, ColorMode, HighLatitudeRule, HijriSource, IconMode,
+    JuristicSchool,
+};
 use crate::error::PrayError;
 
-/// Fast Rust CLI for Islamic prayer times via IslamicAPI.
+/// Fast, offline-first Rust CLI for Islamic prayer times.
 #[derive(Debug, Parser)]
 #[command(
     name = "pray",
     version,
-    about = "Fetch and display daily Islamic prayer times"
+    about = "Calculate and display daily Islamic prayer times offline"
 )]
 pub struct Cli {
     /// Root prayer-time options.
@@ -61,6 +65,10 @@ pub struct PrayerArgs {
     )]
     pub lon: Option<f64>,
 
+    /// IANA timezone override (e.g., America/Chicago).
+    #[arg(long)]
+    pub tz: Option<String>,
+
     /// Force automatic IP geolocation, overriding any saved default location.
     #[arg(
         long,
@@ -76,13 +84,25 @@ pub struct PrayerArgs {
     #[arg(short = 't', long, conflicts_with = "date")]
     pub tomorrow: bool,
 
-    /// Astronomical calculation method (slug or numeric ID).
+    /// Astronomical calculation method (slug or numeric ID: 0-5, 7-23).
     #[arg(short = 'm', long)]
     pub method: Option<String>,
 
     /// Juristic school for Asr: shafi (standard) or hanafi.
     #[arg(short = 's', long)]
     pub school: Option<String>,
+
+    /// High-latitude twilight adjustment rule.
+    #[arg(long, value_enum)]
+    pub high_lat: Option<HighLatitudeRule>,
+
+    /// Hijri calendar source (aladhan monthly calendar or local tabular calculation).
+    #[arg(long, value_enum)]
+    pub hijri_source: Option<HijriSource>,
+
+    /// Use local tabular Hijri date shifted by -2..=+2 days (overrides AlAdhan for this run).
+    #[arg(long, allow_hyphen_values = true)]
+    pub hijri_shift: Option<i8>,
 
     /// Include auxiliary times and prohibited prayer times.
     #[arg(short = 'a', long)]
@@ -111,10 +131,6 @@ pub struct PrayerArgs {
     /// Bypass cache reads and stale fallback, refreshing cached entries on success.
     #[arg(long)]
     pub no_cache: bool,
-
-    /// Override the IslamicAPI key for this invocation (prefer ISLAMICAPI_KEY or config.toml).
-    #[arg(long)]
-    pub api_key: Option<String>,
 }
 
 /// Top-level management subcommands.
@@ -139,19 +155,16 @@ pub enum Commands {
 /// Actions under `pray config`.
 #[derive(Debug, Subcommand)]
 pub enum ConfigAction {
-    /// Print effective merged configuration (masks api.key by default).
-    Show {
-        /// Reveal the unmasked API key.
-        #[arg(long)]
-        reveal: bool,
-    },
+    /// Print effective merged configuration.
+    Show,
     /// Print the resolved path to config.toml.
     Path,
     /// Set a configuration key in config.toml.
     Set {
-        /// Dot-notation key (e.g., defaults.school, api.key).
+        /// Dot-notation key (e.g., defaults.school, location.timezone, tune.fajr).
         key: String,
         /// Value to store.
+        #[arg(allow_hyphen_values = true)]
         value: String,
     },
     /// Remove a configuration key from config.toml.
@@ -219,6 +232,25 @@ impl PrayerArgs {
                 "--city and --country must be supplied together".to_string(),
             )),
         }
+    }
+
+    /// Validates the optional `--tz` IANA timezone flag.
+    pub fn validate_tz(&self) -> Result<Option<Tz>, PrayError> {
+        let Some(raw) = self.tz.as_deref() else {
+            return Ok(None);
+        };
+        let trimmed = raw.trim();
+        let tz = trimmed.parse::<Tz>().map_err(|_| {
+            PrayError::Validation(format!(
+                "invalid timezone `{trimmed}`; expected an IANA identifier (e.g., America/Chicago, Europe/London)"
+            ))
+        })?;
+        Ok(Some(tz))
+    }
+
+    /// Validates the optional `--hijri-shift` flag (`-2..=+2`).
+    pub fn validate_hijri_shift(&self) -> Result<Option<i8>, PrayError> {
+        self.hijri_shift.map(validate_hijri_shift).transpose()
     }
 
     /// Parses the optional `--method` flag.

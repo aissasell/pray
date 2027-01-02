@@ -1,5 +1,6 @@
 pub mod geocoder;
 pub mod ip;
+pub mod timezone;
 
 use crate::cache::{
     geo_cache_key, CacheLookup, CacheStore, GEO_TTL_SECS, IP_CACHE_KEY, IP_TTL_SECS,

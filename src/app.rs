@@ -1,118 +1,39 @@
 use std::io::{BufRead, Write};
 use std::path::Path;
 
-use chrono::{DateTime, NaiveDate};
-
-use crate::api::{IslamicApiClient, PrayerProvider};
-use crate::cache::{prayer_cache_key, CacheLookup, CacheStore, PRAYER_TTL_SECS};
+use crate::cache::CacheStore;
+use crate::calc::{calculate_schedule_with_hijri, CalcOptions};
 use crate::cli::{CacheAction, Cli, Commands, ConfigAction, PrayerArgs};
 use crate::clock::Clock;
 use crate::config::{
     format_resolved_config, load_config_file, merge_configs, save_config_file, set_config_key,
-    unset_config_key, ConfigFile, EnvConfig,
+    unset_config_key, ConfigFile, ConfigSource, EnvConfig,
 };
-use crate::domain::location::Coordinates;
-use crate::domain::options::{CalculationMethod, IconMode, JuristicSchool, TimeFormat};
-use crate::domain::prayer::PrayerSchedule;
-use crate::domain::schedule::{
-    compute_next_prayer, is_after_isha, local_today, resolve_timezone, ScheduleView,
+use crate::domain::options::{
+    CalculationMethod, HijriSource, IconMode, JuristicSchool, TimeFormat,
 };
-use crate::error::{missing_api_key_error, PrayError, API_KEY_DASHBOARD_URL};
+use crate::domain::schedule::{compute_next_prayer, is_after_isha, local_today, ScheduleView};
+use crate::error::PrayError;
+use crate::hijri::{AladhanHijriLookup, HijriResolver};
 use crate::http::HttpClient;
 use crate::location::geocoder::OpenMeteoGeocoder;
 use crate::location::ip::IpWhoIsLocator;
+use crate::location::timezone::{OpenMeteoTimezoneLookup, SystemTimezone, TimezoneResolver};
 use crate::location::LocationResolver;
 use crate::render::icons::resolve_icon_mode;
 use crate::render::theme::resolve_use_color;
 use crate::render::{render_oneline, render_schedule, RenderOptions};
 
-/// Cached prayer schedule lookup result.
-#[derive(Debug, Clone)]
-pub struct FetchedSchedule {
-    /// Retrieved schedule.
-    pub schedule: PrayerSchedule,
-    /// `true` if returned via offline stale-cache fallback.
-    pub is_stale: bool,
-}
-
-/// Fetches daily prayer schedules with versioned caching and automatic stale-cache fallback.
-pub struct PrayerService<'a, P: PrayerProvider, C: CacheStore, K: Clock> {
-    provider: &'a P,
-    cache: &'a C,
-    clock: &'a K,
-}
-
-impl<'a, P: PrayerProvider, C: CacheStore, K: Clock> PrayerService<'a, P, C, K> {
-    /// Creates a new [`PrayerService`].
-    pub fn new(provider: &'a P, cache: &'a C, clock: &'a K) -> Self {
-        Self {
-            provider,
-            cache,
-            clock,
-        }
-    }
-
-    /// Retrieves a schedule for `(coords, date, method, school)`.
-    ///
-    /// When `no_cache` is `false`, returns fresh cache immediately, falls back to stale cache
-    /// on transient errors (`Network`, `429`, `5xx`), and never falls back on auth/config errors.
-    pub fn get_schedule(
-        &self,
-        coords: Coordinates,
-        date: NaiveDate,
-        method: CalculationMethod,
-        school: JuristicSchool,
-        no_cache: bool,
-    ) -> Result<FetchedSchedule, PrayError> {
-        let key = prayer_cache_key(coords, date, method, school);
-        let now = self.clock.unix_secs();
-
-        let stale = if no_cache {
-            None
-        } else {
-            match self.cache.get::<PrayerSchedule>(&key, now) {
-                CacheLookup::Fresh(schedule) => {
-                    return Ok(FetchedSchedule {
-                        schedule,
-                        is_stale: false,
-                    });
-                }
-                CacheLookup::Stale(schedule) => Some(schedule),
-                CacheLookup::Miss => None,
-            }
-        };
-
-        match self.provider.fetch_schedule(coords, date, method, school) {
-            Ok(schedule) => {
-                let _ = self.cache.put(&key, &schedule, PRAYER_TTL_SECS, now);
-                Ok(FetchedSchedule {
-                    schedule,
-                    is_stale: false,
-                })
-            }
-            Err(err) => {
-                if let Some(cached) = stale.filter(|_| err.allows_stale_fallback()) {
-                    Ok(FetchedSchedule {
-                        schedule: cached,
-                        is_stale: true,
-                    })
-                } else {
-                    Err(err)
-                }
-            }
-        }
-    }
-}
-
 /// Top-level application runner wired with explicit I/O seams.
 #[allow(clippy::too_many_arguments)]
-pub fn run<H, C, K, R, W, E>(
+pub fn run<H, C, K, S, R, W, E>(
     cli: &Cli,
     env: &EnvConfig,
     config_path: &Path,
     http: &H,
     cache: &C,
     clock: &K,
+    sys_tz: &S,
     is_tty: bool,
     stdin: &mut R,
     stdout: &mut W,
@@ -122,6 +43,7 @@ where
     H: HttpClient,
     C: CacheStore,
     K: Clock,
+    S: SystemTimezone,
     R: BufRead,
     W: Write,
     E: Write,
@@ -129,7 +51,7 @@ where
     match &cli.command {
         Some(Commands::Init) => run_init(config_path, stdin, stdout),
         Some(Commands::Config { action }) => {
-            run_config(action, &cli.prayer, env, config_path, stdout, stderr)
+            run_config(action, &cli.prayer, env, config_path, stdout)
         }
         Some(Commands::Cache { action }) => run_cache(action, cache, stdout),
         None => run_prayer(
@@ -139,6 +61,7 @@ where
             http,
             cache,
             clock,
+            sys_tz,
             is_tty,
             stdout,
             stderr,
@@ -148,13 +71,14 @@ where
 
 /// Executes the default daily prayer-times command.
 #[allow(clippy::too_many_arguments)]
-pub fn run_prayer<H, C, K, W, E>(
+pub fn run_prayer<H, C, K, S, W, E>(
     args: &PrayerArgs,
     env: &EnvConfig,
     config_path: &Path,
     http: &H,
     cache: &C,
     clock: &K,
+    sys_tz: &S,
     is_tty: bool,
     stdout: &mut W,
     stderr: &mut E,
@@ -163,33 +87,30 @@ where
     H: HttpClient,
     C: CacheStore,
     K: Clock,
+    S: SystemTimezone,
     W: Write,
     E: Write,
 {
     let explicit_date = args.validate_date()?;
-    let (file_cfg, perm_warning) = load_config_file(config_path)?;
+    let file_cfg = load_config_file(config_path)?;
+    let resolved = merge_configs(args, env, &file_cfg)?;
+
+    let geocoder = OpenMeteoGeocoder::new(http);
+    let ip_locator = IpWhoIsLocator::new(http);
+    let loc_resolver = LocationResolver::new(&geocoder, &ip_locator, cache, clock);
+    let loc_result = loc_resolver.resolve(&resolved.location, args.no_cache)?;
+
+    let tz_lookup = OpenMeteoTimezoneLookup::new(http);
+    let tz_resolver = TimezoneResolver::new(&tz_lookup, sys_tz, cache, clock);
+    let tz_result = tz_resolver.resolve(resolved.timezone, &loc_result.location, args.no_cache);
     if !args.oneline {
-        if let Some(warning) = perm_warning {
+        if let Some(warning) = tz_result.warning.as_deref() {
             let _ = writeln!(stderr, "{warning}");
         }
     }
 
-    let resolved = merge_configs(args, env, &file_cfg)?;
-    let api_key = resolved.api_key.ok_or_else(missing_api_key_error)?;
-
-    let geocoder = OpenMeteoGeocoder::new(http);
-    let ip_locator = IpWhoIsLocator::new(http);
-    let resolver = LocationResolver::new(&geocoder, &ip_locator, cache, clock);
-    let loc_result = resolver.resolve(&resolved.location, args.no_cache)?;
-
-    let base_today = loc_result
-        .location
-        .timezone
-        .as_deref()
-        .and_then(|tz| tz.parse::<chrono_tz::Tz>().ok())
-        .map(|tz| local_today(clock.now(), tz))
-        .unwrap_or_else(|| DateTime::<chrono::Utc>::from(clock.now()).date_naive());
-
+    let tz = tz_result.tz;
+    let base_today = local_today(clock.now(), tz);
     let requested_date = if let Some(date) = explicit_date {
         date
     } else if args.tomorrow {
@@ -200,64 +121,71 @@ where
         base_today
     };
 
-    let api_client = IslamicApiClient::new(http, api_key);
-    let prayer_service = PrayerService::new(&api_client, cache, clock);
-    let fetched = prayer_service.get_schedule(
-        loc_result.location.coords,
-        requested_date,
-        resolved.method,
-        resolved.school,
-        args.no_cache,
-    )?;
+    let calc_opts = CalcOptions {
+        method: resolved.method,
+        school: resolved.school,
+        high_lat: resolved.high_lat,
+        hijri_shift: resolved.hijri_shift,
+        tune: resolved.tune,
+    };
 
-    let mut is_stale = loc_result.is_stale || fetched.is_stale;
-    let tz_opt = resolve_timezone(
-        &fetched.schedule.timezone,
-        loc_result.location.timezone.as_deref(),
+    let hijri_lookup = AladhanHijriLookup::new(http);
+    let hijri_resolver = HijriResolver::new(&hijri_lookup, cache, clock);
+    let cli_shift_override = resolved.hijri_shift_source == ConfigSource::Cli;
+    let hijri_result = hijri_resolver.resolve(
+        requested_date,
+        resolved.hijri_source,
+        cli_shift_override,
+        resolved.hijri_shift,
+        args.no_cache,
+        !args.oneline,
     );
 
-    let next_prayer = match tz_opt {
-        Some(tz) => {
-            let tomorrow_fajr = if is_after_isha(&fetched.schedule, requested_date, clock.now(), tz)
-            {
-                match requested_date.succ_opt() {
-                    Some(next_date) => match prayer_service.get_schedule(
-                        loc_result.location.coords,
-                        next_date,
-                        resolved.method,
-                        resolved.school,
-                        args.no_cache,
-                    ) {
-                        Ok(next_sched) => {
-                            if next_sched.is_stale {
-                                is_stale = true;
-                            }
-                            Some(next_sched.schedule.times.fajr)
-                        }
-                        Err(_) => None,
-                    },
-                    None => None,
-                }
-            } else {
-                None
-            };
+    let schedule = calculate_schedule_with_hijri(
+        loc_result.location.coords,
+        requested_date,
+        tz,
+        &calc_opts,
+        Some(hijri_result.date),
+    );
 
-            compute_next_prayer(
-                &fetched.schedule,
-                tomorrow_fajr.as_deref(),
-                requested_date,
-                clock.now(),
+    let tomorrow_fajr = if is_after_isha(&schedule, requested_date, clock.now(), tz) {
+        requested_date.succ_opt().map(|next_date| {
+            let next_hijri = hijri_resolver.resolve(
+                next_date,
+                resolved.hijri_source,
+                cli_shift_override,
+                resolved.hijri_shift,
+                args.no_cache,
+                false,
+            );
+            calculate_schedule_with_hijri(
+                loc_result.location.coords,
+                next_date,
                 tz,
+                &calc_opts,
+                Some(next_hijri.date),
             )
-        }
-        None => None,
+            .times
+            .fajr
+        })
+    } else {
+        None
     };
+
+    let next_prayer = compute_next_prayer(
+        &schedule,
+        tomorrow_fajr.as_deref(),
+        requested_date,
+        clock.now(),
+        tz,
+    );
 
     let view = ScheduleView {
         location_label: loc_result.location.label,
-        schedule: fetched.schedule,
+        schedule,
         next_prayer,
-        is_stale,
+        is_stale: loc_result.is_stale || tz_result.is_stale || hijri_result.is_stale,
     };
 
     let render_opts = RenderOptions {
@@ -285,38 +213,34 @@ where
 }
 
 /// Runs the `pray config` subcommand.
-pub fn run_config<W: Write, E: Write>(
+pub fn run_config<W: Write>(
     action: &ConfigAction,
     args: &PrayerArgs,
     env: &EnvConfig,
     config_path: &Path,
     stdout: &mut W,
-    stderr: &mut E,
 ) -> Result<(), PrayError> {
     match action {
         ConfigAction::Path => {
             writeln!(stdout, "{}", config_path.display())?;
             Ok(())
         }
-        ConfigAction::Show { reveal } => {
-            let (file_cfg, perm_warning) = load_config_file(config_path)?;
-            if let Some(warning) = perm_warning {
-                let _ = writeln!(stderr, "{warning}");
-            }
+        ConfigAction::Show => {
+            let file_cfg = load_config_file(config_path)?;
             let resolved = merge_configs(args, env, &file_cfg)?;
-            let text = format_resolved_config(&resolved, *reveal);
+            let text = format_resolved_config(&resolved);
             write!(stdout, "{text}")?;
             Ok(())
         }
         ConfigAction::Set { key, value } => {
-            let (mut file_cfg, _) = load_config_file(config_path)?;
+            let mut file_cfg = load_config_file(config_path)?;
             set_config_key(&mut file_cfg, key, value)?;
             save_config_file(config_path, &file_cfg)?;
             writeln!(stdout, "Updated `{key}` in {}", config_path.display())?;
             Ok(())
         }
         ConfigAction::Unset { key } => {
-            let (mut file_cfg, _) = load_config_file(config_path)?;
+            let mut file_cfg = load_config_file(config_path)?;
             unset_config_key(&mut file_cfg, key)?;
             save_config_file(config_path, &file_cfg)?;
             writeln!(stdout, "Unset `{key}` in {}", config_path.display())?;
@@ -378,25 +302,15 @@ pub fn run_init<R: BufRead, W: Write>(
         }
     }
 
-    writeln!(stdout, "pray setup wizard")?;
     writeln!(
         stdout,
-        "Get a free IslamicAPI key at: {API_KEY_DASHBOARD_URL}"
+        "pray setup wizard (offline-first — no API key required)"
     )?;
     writeln!(stdout)?;
 
-    let api_key = loop {
-        let input = prompt(stdin, stdout, "IslamicAPI key: ")?;
-        if !input.is_empty() {
-            break input;
-        }
-        writeln!(stdout, "API key cannot be empty.")?;
-    };
-
     let mut cfg = ConfigFile::default();
-    set_config_key(&mut cfg, "api.key", &api_key)?;
 
-    writeln!(stdout, "\nDefault location strategy:")?;
+    writeln!(stdout, "Default location strategy:")?;
     writeln!(stdout, "  1) Auto-detect via IP (default)")?;
     writeln!(stdout, "  2) City and country")?;
     writeln!(stdout, "  3) Explicit latitude and longitude")?;
@@ -413,10 +327,18 @@ pub fn run_init<R: BufRead, W: Write>(
             let lat = prompt(stdin, stdout, "Latitude (-90..=90): ")?;
             let lon = prompt(stdin, stdout, "Longitude (-180..=180): ")?;
             let label = prompt(stdin, stdout, "Label (optional): ")?;
+            let timezone = prompt(
+                stdin,
+                stdout,
+                "Timezone (optional IANA, e.g. America/Chicago): ",
+            )?;
             set_config_key(&mut cfg, "location.lat", &lat)?;
             set_config_key(&mut cfg, "location.lon", &lon)?;
             if !label.is_empty() {
                 set_config_key(&mut cfg, "location.label", &label)?;
+            }
+            if !timezone.is_empty() {
+                set_config_key(&mut cfg, "location.timezone", &timezone)?;
             }
         }
         _ => {}
@@ -431,6 +353,19 @@ pub fn run_init<R: BufRead, W: Write>(
     let school_val = if school.is_empty() { "shafi" } else { &school };
     let _: JuristicSchool = school_val.parse()?;
     set_config_key(&mut cfg, "defaults.school", school_val)?;
+
+    let hijri_src = prompt(
+        stdin,
+        stdout,
+        "Hijri calendar source (aladhan/local) [aladhan]: ",
+    )?;
+    let hijri_src_val = if hijri_src.is_empty() {
+        "aladhan"
+    } else {
+        &hijri_src
+    };
+    let _: HijriSource = hijri_src_val.parse()?;
+    set_config_key(&mut cfg, "defaults.hijri_source", hijri_src_val)?;
 
     let fmt = prompt(stdin, stdout, "Time format (24h/12h) [24h]: ")?;
     let fmt_val = if fmt.is_empty() { "24h" } else { &fmt };
